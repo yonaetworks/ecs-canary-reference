@@ -16,7 +16,6 @@ variable "github_repository" {
 variable "approval_environments" {
   description = "GitHub environments whose jobs release the deployment pauses."
   type        = list(string)
-  default     = ["dark-review", "full-rollout"]
 }
 
 variable "create_oidc_provider" {
@@ -25,19 +24,12 @@ variable "create_oidc_provider" {
   default     = true
 }
 
-variable "execution_role_arn" {
-  description = "Task execution role the pipeline passes to new task definition revisions."
-  type        = string
-}
-
-variable "cluster_arn" {
-  description = "Cluster of the service."
-  type        = string
-}
-
-variable "service_name" {
-  description = "Service the pipeline deploys."
-  type        = string
+variable "services" {
+  description = "Services the pipeline deploys, keyed by service name, with their cluster and task execution role."
+  type = map(object({
+    cluster_arn        = string
+    execution_role_arn = string
+  }))
 }
 
 variable "tags" {
@@ -51,7 +43,17 @@ locals {
     ["repo:${var.github_repository}:ref:refs/heads/main"],
     [for e in var.approval_environments : "repo:${var.github_repository}:environment:${e}"],
   )
-  oidc_provider_arn = var.create_oidc_provider ? aws_iam_openid_connect_provider.github[0].arn : data.aws_iam_openid_connect_provider.github[0].arn
+  account_id = data.aws_caller_identity.current.account_id
+  service_arns = [
+    for name, svc in var.services :
+    "arn:aws:ecs:${split(":", svc.cluster_arn)[3]}:${local.account_id}:service/${element(split("/", svc.cluster_arn), 1)}/${name}"
+  ]
+  service_deployment_arns = [
+    for name, svc in var.services :
+    "arn:aws:ecs:${split(":", svc.cluster_arn)[3]}:${local.account_id}:service-deployment/${element(split("/", svc.cluster_arn), 1)}/${name}/*"
+  ]
+  execution_role_arns = [for svc in values(var.services) : svc.execution_role_arn]
+  oidc_provider_arn   = var.create_oidc_provider ? aws_iam_openid_connect_provider.github[0].arn : data.aws_iam_openid_connect_provider.github[0].arn
 }
 
 data "aws_caller_identity" "current" {}
@@ -66,18 +68,6 @@ resource "aws_iam_openid_connect_provider" "github" {
 data "aws_iam_openid_connect_provider" "github" {
   count = var.create_oidc_provider ? 0 : 1
   url   = "https://token.actions.githubusercontent.com"
-}
-
-resource "aws_ecr_repository" "app" {
-  name                 = var.name
-  image_tag_mutability = "IMMUTABLE"
-  force_delete         = true
-
-  image_scanning_configuration {
-    scan_on_push = true
-  }
-
-  tags = var.tags
 }
 
 data "aws_iam_policy_document" "trust" {
@@ -107,26 +97,6 @@ resource "aws_iam_role" "deploy" {
 }
 
 data "aws_iam_policy_document" "deploy" {
-  statement {
-    sid       = "EcrLogin"
-    actions   = ["ecr:GetAuthorizationToken"]
-    resources = ["*"]
-  }
-
-  statement {
-    sid = "EcrPush"
-    actions = [
-      "ecr:BatchCheckLayerAvailability",
-      "ecr:BatchGetImage",
-      "ecr:CompleteLayerUpload",
-      "ecr:DescribeImages",
-      "ecr:InitiateLayerUpload",
-      "ecr:PutImage",
-      "ecr:UploadLayerPart",
-    ]
-    resources = [aws_ecr_repository.app.arn]
-  }
-
   # Task definition and deployment-description APIs do not support
   # resource-level permissions.
   statement {
@@ -143,19 +113,19 @@ data "aws_iam_policy_document" "deploy" {
   statement {
     sid       = "EcsDeploy"
     actions   = ["ecs:UpdateService", "ecs:DescribeServices"]
-    resources = ["arn:aws:ecs:*:${data.aws_caller_identity.current.account_id}:service/${element(split("/", var.cluster_arn), 1)}/${var.service_name}"]
+    resources = local.service_arns
   }
 
   statement {
     sid       = "EcsReleasePause"
     actions   = ["ecs:ContinueServiceDeployment"]
-    resources = ["arn:aws:ecs:*:${data.aws_caller_identity.current.account_id}:service-deployment/${element(split("/", var.cluster_arn), 1)}/${var.service_name}/*"]
+    resources = local.service_deployment_arns
   }
 
   statement {
     sid       = "PassExecutionRole"
     actions   = ["iam:PassRole"]
-    resources = [var.execution_role_arn]
+    resources = local.execution_role_arns
     condition {
       test     = "StringEquals"
       variable = "iam:PassedToService"
@@ -173,9 +143,4 @@ resource "aws_iam_role_policy" "deploy" {
 output "role_arn" {
   description = "Role the workflow assumes (repository variable AWS_ROLE_ARN)."
   value       = aws_iam_role.deploy.arn
-}
-
-output "ecr_repository_url" {
-  description = "Image repository."
-  value       = aws_ecr_repository.app.repository_url
 }

@@ -2,26 +2,83 @@ mock_provider "aws" {
   mock_data "aws_iam_policy_document" {
     defaults = { json = "{\"Version\":\"2012-10-17\",\"Statement\":[]}" }
   }
+  mock_data "aws_caller_identity" {
+    defaults = { account_id = "111122223333" }
+  }
 }
 
 variables {
-  name               = "demo"
-  github_repository  = "octo-user/ecs-canary-reference"
-  execution_role_arn = "arn:aws:iam::111122223333:role/demo-task-execution"
-  cluster_arn        = "arn:aws:ecs:us-east-1:111122223333:cluster/demo"
-  service_name       = "demo"
+  name              = "demo"
+  github_repository = "octo-user/ecs-canary-reference"
+  approval_environments = [
+    "lab-nonprod-dark-review",
+    "lab-prod-dark-review",
+    "lab-prod-full-rollout",
+  ]
+  services = {
+    "demo-nonprod" = {
+      cluster_arn        = "arn:aws:ecs:us-east-1:111122223333:cluster/demo"
+      execution_role_arn = "arn:aws:iam::111122223333:role/demo-nonprod-execution"
+    }
+    "demo-prod" = {
+      cluster_arn        = "arn:aws:ecs:us-east-1:111122223333:cluster/demo"
+      execution_role_arn = "arn:aws:iam::111122223333:role/demo-prod-execution"
+    }
+  }
 }
 
-run "trust_is_limited_to_the_repository" {
+run "trust_is_main_plus_exactly_the_approval_environments" {
   command = plan
 
   assert {
-    condition     = contains(local.allowed_subjects, "repo:octo-user/ecs-canary-reference:ref:refs/heads/main")
-    error_message = "the main branch of the repository must be trusted"
+    condition = toset(local.allowed_subjects) == toset([
+      "repo:octo-user/ecs-canary-reference:ref:refs/heads/main",
+      "repo:octo-user/ecs-canary-reference:environment:lab-nonprod-dark-review",
+      "repo:octo-user/ecs-canary-reference:environment:lab-prod-dark-review",
+      "repo:octo-user/ecs-canary-reference:environment:lab-prod-full-rollout",
+    ])
+    error_message = "only main and the three approval environments may assume the deploy role"
+  }
+}
+
+run "permissions_are_limited_to_the_listed_services" {
+  command = plan
+
+  assert {
+    condition = toset(local.service_arns) == toset([
+      "arn:aws:ecs:us-east-1:111122223333:service/demo/demo-nonprod",
+      "arn:aws:ecs:us-east-1:111122223333:service/demo/demo-prod",
+    ])
+    error_message = "UpdateService must be limited to the two listed services"
   }
   assert {
-    condition     = alltrue([for s in local.allowed_subjects : startswith(s, "repo:octo-user/ecs-canary-reference:")])
-    error_message = "no other repository may assume the deploy role"
+    condition = toset(local.service_deployment_arns) == toset([
+      "arn:aws:ecs:us-east-1:111122223333:service-deployment/demo/demo-nonprod/*",
+      "arn:aws:ecs:us-east-1:111122223333:service-deployment/demo/demo-prod/*",
+    ])
+    error_message = "ContinueServiceDeployment must be limited to the two listed services"
+  }
+  assert {
+    condition = toset(local.execution_role_arns) == toset([
+      "arn:aws:iam::111122223333:role/demo-nonprod-execution",
+      "arn:aws:iam::111122223333:role/demo-prod-execution",
+    ])
+    error_message = "PassRole must be limited to the two execution roles"
+  }
+  assert {
+    condition = toset(flatten([
+      for s in data.aws_iam_policy_document.deploy.statement : s.resources if s.sid == "EcsDeploy"
+    ])) == toset(local.service_arns)
+    error_message = "the EcsDeploy statement must use the listed service ARNs"
+  }
+}
+
+run "no_image_registry" {
+  command = plan
+
+  assert {
+    condition     = length([for s in data.aws_iam_policy_document.deploy.statement : s.sid if startswith(s.sid, "Ecr")]) == 0
+    error_message = "the lab builds no image, so the deploy role needs no ECR permission"
   }
 }
 
