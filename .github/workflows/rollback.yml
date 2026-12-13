@@ -1,0 +1,34 @@
+name: rollback
+
+# Roll back the deployment that is waiting at a pause. Rejecting an approval
+# in GitHub does not tell ECS anything (the pause would roll back on its own
+# only when it times out), so this is the immediate way back.
+on:
+  workflow_dispatch:
+
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+  rollback:
+    runs-on: ubuntu-24.04-arm
+    environment: dark-review
+    steps:
+      - uses: actions/checkout@v4
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - name: Roll back the waiting deployment
+        env:
+          ECS_CLUSTER: ${{ vars.ECS_CLUSTER }}
+          ECS_SERVICE: ${{ vars.ECS_SERVICE }}
+        run: |
+          dep=$(python3 scripts/ecs_gate.py latest --cluster "$ECS_CLUSTER" --service "$ECS_SERVICE")
+          result=$(python3 scripts/ecs_gate.py wait --deployment "$dep" --timeout 60)
+          hook=$(echo "$result" | jq -r 'select(.state=="paused") | .detail')
+          if [ -z "$hook" ]; then echo "no deployment is waiting at a pause: $result"; exit 1; fi
+          python3 scripts/ecs_gate.py release --hook "$hook" --action ROLLBACK
+          python3 scripts/ecs_gate.py wait --deployment "$dep" --released "$hook" || true

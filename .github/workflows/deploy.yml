@@ -1,0 +1,133 @@
+name: deploy
+
+# 0% (dark review) -> canary % -> 100% with an approval before every
+# production traffic shift. In blue_green mode: 0% -> 100% with one approval.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version label baked into the image (also the image tag)
+        required: true
+      broken:
+        description: Build a revision that returns 500 on "/" (to practise a rejection)
+        type: boolean
+        default: false
+
+permissions:
+  id-token: write
+  contents: read
+
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+env:
+  AWS_REGION: ${{ vars.AWS_REGION }}
+  ECS_CLUSTER: ${{ vars.ECS_CLUSTER }}
+  ECS_SERVICE: ${{ vars.ECS_SERVICE }}
+
+jobs:
+  start:
+    name: Build and start the deployment (0%)
+    runs-on: ubuntu-24.04-arm
+    outputs:
+      deployment: ${{ steps.deploy.outputs.deployment }}
+      hook: ${{ steps.wait.outputs.hook }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - id: ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Build and push the image
+        env:
+          IMAGE: ${{ vars.ECR_REPOSITORY }}:${{ inputs.version }}
+        run: |
+          docker build --build-arg VERSION="${{ inputs.version }}" \
+            --build-arg BROKEN="${{ inputs.broken }}" -t "$IMAGE" app
+          docker push "$IMAGE"
+
+      - name: Register a new task definition revision and update the service
+        id: deploy
+        env:
+          IMAGE: ${{ vars.ECR_REPOSITORY }}:${{ inputs.version }}
+          TASK_FAMILY: ${{ vars.TASK_FAMILY }}
+        run: |
+          aws ecs describe-task-definition --task-definition "$TASK_FAMILY" \
+            --query taskDefinition > current.json
+          jq --arg img "$IMAGE" '.containerDefinitions[0].image = $img
+            | del(.taskDefinitionArn, .revision, .status, .requiresAttributes,
+                  .compatibilities, .registeredAt, .registeredBy)' current.json > next.json
+          arn=$(aws ecs register-task-definition --cli-input-json file://next.json \
+            --query taskDefinition.taskDefinitionArn --output text)
+          echo "task definition: $arn"
+          aws ecs update-service --cluster "$ECS_CLUSTER" --service "$ECS_SERVICE" \
+            --task-definition "$arn" > /dev/null
+          sleep 10
+          dep=$(python3 scripts/ecs_gate.py latest --cluster "$ECS_CLUSTER" --service "$ECS_SERVICE")
+          echo "deployment: $dep"
+          echo "deployment=$dep" >> "$GITHUB_OUTPUT"
+
+      - name: Wait for the dark review pause
+        id: wait
+        run: |
+          result=$(python3 scripts/ecs_gate.py wait --deployment "${{ steps.deploy.outputs.deployment }}")
+          echo "$result"
+          echo "hook=$(echo "$result" | jq -r 'select(.state=="paused") | .detail')" >> "$GITHUB_OUTPUT"
+          {
+            echo "### Dark review"
+            echo "The new revision (${{ inputs.version }}) is at **0%** of production traffic."
+            echo "Reach it with the dark route, then approve the **dark-review** environment to continue."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  first-shift:
+    name: Approve the first traffic shift
+    needs: start
+    if: needs.start.outputs.hook != ''
+    runs-on: ubuntu-24.04-arm
+    environment: dark-review
+    outputs:
+      hook: ${{ steps.wait.outputs.hook }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - name: Release the pause
+        run: python3 scripts/ecs_gate.py release --hook "${{ needs.start.outputs.hook }}" --action CONTINUE
+
+      - name: Wait for the next pause or the end
+        id: wait
+        run: |
+          result=$(python3 scripts/ecs_gate.py wait --deployment "${{ needs.start.outputs.deployment }}" \
+            --released "${{ needs.start.outputs.hook }}")
+          echo "$result"
+          echo "hook=$(echo "$result" | jq -r 'select(.state=="paused") | .detail')" >> "$GITHUB_OUTPUT"
+
+  full-rollout:
+    name: Approve 100%
+    needs: [start, first-shift]
+    if: vars.DEPLOYMENT_MODE == 'canary' && needs.first-shift.outputs.hook != ''
+    runs-on: ubuntu-24.04-arm
+    environment: full-rollout
+    steps:
+      - uses: actions/checkout@v4
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - name: Release the pause
+        run: python3 scripts/ecs_gate.py release --hook "${{ needs.first-shift.outputs.hook }}" --action CONTINUE
+
+      - name: Wait for the deployment to finish
+        run: |
+          python3 scripts/ecs_gate.py wait --deployment "${{ needs.start.outputs.deployment }}" \
+            --released "${{ needs.start.outputs.hook }}" "${{ needs.first-shift.outputs.hook }}"
