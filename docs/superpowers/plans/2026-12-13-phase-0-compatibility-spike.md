@@ -217,6 +217,10 @@
 
 Every step below that touches AWS waits for the owner's go in chat.
 
+- [ ] **Step 0: Pre-flight on the tools** (from the review)
+
+  The local AWS CLI must know the pause API. Check that `aws ecs continue-service-deployment help` exists; if not, the owner upgrades the CLI. Then confirm in the current ECS API reference that `PAUSE` and `PRE_PRODUCTION_TRAFFIC_SHIFT` are valid hook values, because Terraform accepts any string there. At the first real pause, save the raw `describe-service-deployments` JSON and check that `ecs_gate.evaluate` reads it correctly before relying on it.
+
 - [ ] **Step 1: Owner sets up AWS**
 
   The owner gives the profile name and region, his `/32` and the budget email, and creates `envs/spike/terraform.tfvars` himself. Run `aws sts get-caller-identity --profile <p>` and show the result.
@@ -227,11 +231,11 @@ Every step below that touches AWS waits for the owner's go in chat.
 
 - [ ] **Step 3: Release the creation pause, if any**
 
-  Run `ecs_gate.py latest` and then `wait --timeout 300`. If the result is `paused`, release it with CONTINUE and wait for `done`. Expected: v1 serves production, and `measure.py` shows `v1` at 100% on production and on the dark route.
+  Run `ecs_gate.py latest` and then `wait --timeout 900`; a fresh instance must boot and pull the image first, so a timeout here means "rerun", not "failed". If the result is `paused`, release it with CONTINUE and wait for `done`. Expected: v1 serves production, and `measure.py` shows `v1` at 100% on production and on the dark route.
 
 - [ ] **Step 4: Deploy v2**
 
-  Run `next_revision.py --family canary-lab-spike --version v2`, then `aws ecs update-service --task-definition <arn>`, then `ecs_gate.py wait`. Expected: `paused`.
+  Run `next_revision.py --family canary-lab-spike --version v2`, then `aws ecs update-service --task-definition <arn>`, then `ecs_gate.py latest --after <previous deployment ARN>` and `wait` on the ARN it prints. Expected: `paused`.
 
 - [ ] **Step 5: Check the dark review state (0%)**
 
@@ -239,7 +243,7 @@ Every step below that touches AWS waits for the owner's go in chat.
 
 - [ ] **Step 6: Release the first pause** (owner go)
 
-  Release CONTINUE, then wait. Expected: `paused` again; record whether it is a second pause, which is test 1's open point. Then `measure.py --expect v2=0.5` passes.
+  Release CONTINUE, then wait. Expected: `paused` again; record whether it is a second pause, which is test 1's open point. Then `measure.py --expect v2=0.5` passes (±15 points; with 200 requests about 3% of runs fall outside by chance, so one rerun is allowed before judging). Checks at 0% and 100% are exact.
 
 - [ ] **Step 7: Release the second pause** (owner go)
 
