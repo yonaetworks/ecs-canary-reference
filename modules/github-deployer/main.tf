@@ -68,10 +68,6 @@ locals {
     for name, svc in var.services :
     "arn:aws:ecs:${split(":", svc.cluster_arn)[3]}:${local.account_id}:service/${element(split("/", svc.cluster_arn), 1)}/${name}"
   ]
-  service_deployment_arns = [
-    for name, svc in var.services :
-    "arn:aws:ecs:${split(":", svc.cluster_arn)[3]}:${local.account_id}:service-deployment/${element(split("/", svc.cluster_arn), 1)}/${name}/*"
-  ]
   execution_role_arns = [for svc in values(var.services) : svc.execution_role_arn]
   oidc_provider_arn   = var.create_oidc_provider ? aws_iam_openid_connect_provider.github[0].arn : data.aws_iam_openid_connect_provider.github[0].arn
 }
@@ -139,7 +135,7 @@ data "aws_iam_policy_document" "deploy" {
   statement {
     sid       = "EcsReleasePause"
     actions   = ["ecs:ContinueServiceDeployment"]
-    resources = local.service_deployment_arns
+    resources = local.service_arns
   }
 
   statement {

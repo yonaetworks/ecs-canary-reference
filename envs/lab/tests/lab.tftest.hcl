@@ -20,6 +20,9 @@ variables {
   github_repository = "octo-user/ecs-canary-reference"
   alb_ingress_cidrs = ["203.0.113.10/32"]
   budget_email      = "owner@example.com"
+  # Keep tests independent of a local terraform.tfvars.
+  aws_region            = "us-east-1"
+  github_subject_prefix = null
 }
 
 run "prod_is_a_fifty_percent_canary_with_a_header_dark_route" {
