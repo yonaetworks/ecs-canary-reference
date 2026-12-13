@@ -106,3 +106,15 @@ def test_release_sends_the_deployment_and_the_hook(monkeypatch):
         "--hook-id", "ecs-pause-1",
         "--action", "CONTINUE",
     )]
+
+
+def test_newest_after_ignores_deployments_older_than_the_previous_one():
+    # Found live: right after update-service the new deployment is not listed
+    # yet, and "anything but the previous one" picked an even older one.
+    resp = {"serviceDeployments": [
+        {"serviceDeploymentArn": "first", "createdAt": "2026-12-13T17:22:26Z"},
+        {"serviceDeploymentArn": "previous", "createdAt": "2026-12-13T18:03:01Z"},
+    ]}
+    assert ecs_gate.newest_deployment_arn(resp, exclude="previous") is None
+    resp["serviceDeployments"].append({"serviceDeploymentArn": "new", "createdAt": "2026-12-13T18:14:32Z"})
+    assert ecs_gate.newest_deployment_arn(resp, exclude="previous") == "new"

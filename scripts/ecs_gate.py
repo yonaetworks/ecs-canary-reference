@@ -36,9 +36,15 @@ FAILED_STATUSES = {
 
 
 def newest_deployment_arn(list_response: dict, exclude: str | None = None) -> str | None:
-    deployments = [
-        d for d in list_response.get("serviceDeployments", []) if d.get("serviceDeploymentArn") != exclude
-    ]
+    """Newest deployment; with exclude, only one created after that deployment."""
+    deployments = list_response.get("serviceDeployments", [])
+    if exclude:
+        previous = [d.get("createdAt", "") for d in deployments if d.get("serviceDeploymentArn") == exclude]
+        floor = max(previous) if previous else ""
+        deployments = [
+            d for d in deployments
+            if d.get("serviceDeploymentArn") != exclude and str(d.get("createdAt", "")) > str(floor)
+        ]
     if not deployments:
         return None
     newest = max(deployments, key=lambda d: d.get("createdAt", ""))
