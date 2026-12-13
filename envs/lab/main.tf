@@ -85,10 +85,11 @@ module "prod" {
 }
 
 module "deployer" {
-  source               = "../../modules/github-deployer"
-  name                 = local.name
-  github_repository    = var.github_repository
-  create_oidc_provider = var.create_oidc_provider
+  source                = "../../modules/github-deployer"
+  name                  = local.name
+  github_repository     = var.github_repository
+  github_subject_prefix = var.github_subject_prefix
+  create_oidc_provider  = var.create_oidc_provider
   approval_environments = [
     "lab-nonprod-dark-review",
     "lab-prod-dark-review",

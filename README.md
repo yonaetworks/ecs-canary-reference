@@ -58,13 +58,16 @@ GitHub Actions (OIDC, no static keys)
 
 ## Run the lab
 
-Needs Terraform ≥ 1.7, AWS CLI v2 (recent enough to have `aws ecs continue-service-deployment`),
+Needs Terraform ≥ 1.9, AWS CLI v2 (recent enough to have `aws ecs continue-service-deployment`),
 Python 3 and `gh`.
 
 1. **Credentials**: `aws login --profile canary-lab` (temporary credentials), then
    `export AWS_PROFILE=canary-lab`.
 2. **Infrastructure**: copy `envs/lab/terraform.tfvars.example` to `terraform.tfvars`, fill in
-   your repository, your public IP (`/32`) and a budget email, then
+   your repository, your public IP (`/32`) and a budget email. If
+   `gh api repos/OWNER/NAME/actions/oidc/customization/sub` shows `"use_immutable_subject": true`,
+   also set `github_subject_prefix` to its `sub_claim_prefix` (GitHub then sends
+   `repo:OWNER@id/NAME@id:...` subjects and the classic `repo:OWNER/NAME:...` trust would reject them). Then
    `terraform -chdir=envs/lab init && terraform -chdir=envs/lab apply`.
 3. **First deployment of each service**: creating a service also pauses once before it gets
    traffic. Release it:

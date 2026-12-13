@@ -3,3 +3,6 @@ aws_region        = "us-east-1"
 github_repository = "your-user/ecs-canary-reference"
 alb_ingress_cidrs = ["203.0.113.10/32"] # your public IP, from https://checkip.amazonaws.com
 budget_email      = "you@example.com"
+# If gh api repos/OWNER/NAME/actions/oidc/customization/sub shows use_immutable_subject: true,
+# copy its sub_claim_prefix here:
+# github_subject_prefix = "repo:your-user@123/ecs-canary-reference@456"

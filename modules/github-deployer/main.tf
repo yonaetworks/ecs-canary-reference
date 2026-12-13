@@ -13,6 +13,25 @@ variable "github_repository" {
   }
 }
 
+variable "github_subject_prefix" {
+  description = <<-EOT
+    Prefix of the OIDC subject GitHub sends for this repository. Leave null for the classic
+    form repo:OWNER/NAME. Repositories that use GitHub's immutable subjects send
+    repo:OWNER@OWNER_ID/NAME@REPO_ID; read it with
+    gh api repos/OWNER/NAME/actions/oidc/customization/sub (field sub_claim_prefix).
+  EOT
+  type        = string
+  default     = null
+
+  validation {
+    condition = var.github_subject_prefix == null || can(regex(
+      "^repo:${split("/", var.github_repository)[0]}(@[0-9]+)?/${split("/", var.github_repository)[1]}(@[0-9]+)?$",
+      var.github_subject_prefix,
+    ))
+    error_message = "github_subject_prefix must be repo:OWNER[@id]/NAME[@id] for github_repository."
+  }
+}
+
 variable "approval_environments" {
   description = "GitHub environments whose jobs release the deployment pauses."
   type        = list(string)
@@ -39,9 +58,10 @@ variable "tags" {
 }
 
 locals {
+  subject_prefix = coalesce(var.github_subject_prefix, "repo:${var.github_repository}")
   allowed_subjects = concat(
-    ["repo:${var.github_repository}:ref:refs/heads/main"],
-    [for e in var.approval_environments : "repo:${var.github_repository}:environment:${e}"],
+    ["${local.subject_prefix}:ref:refs/heads/main"],
+    [for e in var.approval_environments : "${local.subject_prefix}:environment:${e}"],
   )
   account_id = data.aws_caller_identity.current.account_id
   service_arns = [
@@ -153,4 +173,9 @@ output "approval_environments" {
 output "service_names" {
   description = "Services the deploy role may deploy."
   value       = keys(var.services)
+}
+
+output "allowed_subjects" {
+  description = "OIDC subjects the deploy role trusts."
+  value       = local.allowed_subjects
 }

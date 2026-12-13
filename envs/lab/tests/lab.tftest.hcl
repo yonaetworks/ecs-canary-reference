@@ -105,3 +105,15 @@ run "load_balancers_only_accept_single_addresses" {
   }
   expect_failures = [var.alb_ingress_cidrs]
 }
+
+run "immutable_subject_prefix_reaches_the_deploy_role" {
+  command = plan
+  variables {
+    github_subject_prefix = "repo:octo-user@1001/ecs-canary-reference@2002"
+  }
+
+  assert {
+    condition     = contains(module.deployer.allowed_subjects, "repo:octo-user@1001/ecs-canary-reference@2002:ref:refs/heads/main")
+    error_message = "the lab passes the subject prefix to the deploy role"
+  }
+}

@@ -9,6 +9,12 @@ variable "github_repository" {
   type        = string
 }
 
+variable "github_subject_prefix" {
+  description = "OIDC subject prefix for repositories that use GitHub immutable subjects (gh api repos/OWNER/NAME/actions/oidc/customization/sub). Null = repo:OWNER/NAME."
+  type        = string
+  default     = null
+}
+
 variable "create_oidc_provider" {
   description = "Create the GitHub OIDC provider (false if the account already has one)."
   type        = bool

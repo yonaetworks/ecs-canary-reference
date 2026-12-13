@@ -89,3 +89,28 @@ run "rejects_a_bad_repository_name" {
   }
   expect_failures = [var.github_repository]
 }
+
+run "immutable_subject_prefix_replaces_the_repository_name" {
+  command = plan
+  variables {
+    github_subject_prefix = "repo:octo-user@1001/ecs-canary-reference@2002"
+  }
+
+  assert {
+    condition = toset(local.allowed_subjects) == toset([
+      "repo:octo-user@1001/ecs-canary-reference@2002:ref:refs/heads/main",
+      "repo:octo-user@1001/ecs-canary-reference@2002:environment:lab-nonprod-dark-review",
+      "repo:octo-user@1001/ecs-canary-reference@2002:environment:lab-prod-dark-review",
+      "repo:octo-user@1001/ecs-canary-reference@2002:environment:lab-prod-full-rollout",
+    ])
+    error_message = "with GitHub immutable subjects the trust uses the given prefix"
+  }
+}
+
+run "subject_prefix_must_name_this_repository" {
+  command = plan
+  variables {
+    github_subject_prefix = "repo:someone-else@1/other@2"
+  }
+  expect_failures = [var.github_subject_prefix]
+}
