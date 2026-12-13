@@ -93,3 +93,16 @@ def test_latest_after_waits_for_a_new_deployment(monkeypatch, capsys):
     code = ecs_gate.main(["latest", "--cluster", "c", "--service", "s", "--after", "old"])
     assert code == 0
     assert capsys.readouterr().out.strip() == "new"
+
+
+def test_release_sends_the_deployment_and_the_hook(monkeypatch):
+    seen = []
+    monkeypatch.setattr(ecs_gate, "aws", lambda *a: seen.append(a) or {})
+    code = ecs_gate.main(["release", "--deployment", "arn:dep", "--hook", "ecs-pause-1", "--action", "CONTINUE"])
+    assert code == 0
+    assert seen == [(
+        "ecs", "continue-service-deployment",
+        "--service-deployment-arn", "arn:dep",
+        "--hook-id", "ecs-pause-1",
+        "--action", "CONTINUE",
+    )]

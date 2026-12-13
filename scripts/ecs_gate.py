@@ -9,7 +9,7 @@ Commands:
       Poll until the deployment pauses, succeeds or fails. Prints a JSON line
       {"state": "paused"|"done"|"failed", "detail": ...}. Exit code 0 for
       paused/done, 1 for failed, 2 for timeout.
-  release  --hook ID --action CONTINUE|ROLLBACK
+  release  --deployment ARN --hook ID --action CONTINUE|ROLLBACK
       Release a pause.
 
 Any failed AWS CLI call prints its error and exits 4.
@@ -113,7 +113,10 @@ def cmd_wait(a: argparse.Namespace) -> int:
 
 def cmd_release(a: argparse.Namespace) -> int:
     resp = aws(
-        "ecs", "continue-service-deployment", "--hook-id", a.hook, "--action", a.action
+        "ecs", "continue-service-deployment",
+        "--service-deployment-arn", a.deployment,
+        "--hook-id", a.hook,
+        "--action", a.action,
     )
     print(json.dumps(resp))
     return 0
@@ -139,6 +142,7 @@ def main(argv: list[str] | None = None) -> int:
     wait.set_defaults(func=cmd_wait)
 
     release = sub.add_parser("release")
+    release.add_argument("--deployment", required=True)
     release.add_argument("--hook", required=True)
     release.add_argument("--action", choices=["CONTINUE", "ROLLBACK"], required=True)
     release.set_defaults(func=cmd_release)
