@@ -58,8 +58,6 @@ def test_reusable_workflow_approval_environments():
 def test_rejection_at_either_approval_rolls_back():
     cond = load("canary-deploy.yml")["jobs"]["rollback-on-rejection"]["if"]
     assert "always()" in cond
-    assert "needs.first-shift.result == 'failure'" in cond
-    assert "needs.full-rollout.result == 'failure'" in cond
 
 
 def test_full_rollout_only_after_a_second_pause():
@@ -78,3 +76,18 @@ def test_every_release_names_the_deployment():
 def test_actionlint_is_clean():
     out = subprocess.run(["actionlint"], cwd=WF.parents[1], capture_output=True, encoding="utf-8")
     assert out.returncode == 0, out.stdout + out.stderr
+
+
+def test_cancelled_approval_also_rolls_back():
+    cond = load("canary-deploy.yml")["jobs"]["rollback-on-rejection"]["if"]
+    assert "contains(fromJSON('[\"failure\",\"cancelled\"]'), needs.first-shift.result)" in cond
+    assert "contains(fromJSON('[\"failure\",\"cancelled\"]'), needs.full-rollout.result)" in cond
+
+
+def test_inputs_never_reach_a_shell_directly():
+    # Inputs go through env: so a crafted value cannot run as shell code.
+    for name in all_workflows():
+        wf = load(name)
+        for job in wf["jobs"].values():
+            for step in job.get("steps", []):
+                assert "${{ inputs." not in step.get("run", ""), f"{name}: inputs used inside run"

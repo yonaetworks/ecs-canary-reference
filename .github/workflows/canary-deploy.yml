@@ -63,7 +63,9 @@ jobs:
           EXTRA_ENV: ${{ inputs.env }}
           IMAGE: ${{ inputs.image }}
         run: |
-          prev=$(python3 scripts/ecs_gate.py latest --cluster "$ECS_CLUSTER" --service "$ECS_SERVICE" 2>/dev/null || true)
+          # Exit 1 = the service has no deployment yet; anything else is an error.
+          rc=0; prev=$(python3 scripts/ecs_gate.py latest --cluster "$ECS_CLUSTER" --service "$ECS_SERVICE") || rc=$?
+          if [ "$rc" -ne 0 ] && [ "$rc" -ne 1 ]; then exit "$rc"; fi
           args=(--family "$TASK_FAMILY" --version "$VERSION")
           while IFS= read -r kv; do [ -n "$kv" ] && args+=(--env "$kv"); done <<< "$EXTRA_ENV"
           [ -n "$IMAGE" ] && args+=(--image "$IMAGE")
@@ -80,14 +82,22 @@ jobs:
         id: wait
         env:
           DEPLOYMENT: ${{ steps.deploy.outputs.deployment }}
+          ENVIRONMENT: ${{ inputs.environment }}
+          VERSION: ${{ inputs.version }}
         run: |
-          result=$(python3 scripts/ecs_gate.py wait --deployment "$DEPLOYMENT" --timeout 1800)
+          rc=0; result=$(python3 scripts/ecs_gate.py wait --deployment "$DEPLOYMENT" --timeout 1800) || rc=$?
           echo "$result"
-          echo "hook=$(echo "$result" | jq -r 'select(.state=="paused") | .detail')" >> "$GITHUB_OUTPUT"
-          {
-            echo "### ${{ inputs.environment }}: ${{ inputs.version }} is at 0% of production traffic"
-            echo "Review it on the dark route, then approve **${{ inputs.environment }}-dark-review** to shift traffic, or reject it to roll back."
-          } >> "$GITHUB_STEP_SUMMARY"
+          hook=$(echo "$result" | jq -r 'select(.state=="paused") | .detail')
+          echo "hook=$hook" >> "$GITHUB_OUTPUT"
+          if [ -n "$hook" ]; then
+            {
+              echo "### $ENVIRONMENT: $VERSION is at 0% of production traffic"
+              echo "Review it on the dark route, then approve **$ENVIRONMENT-dark-review** to shift traffic, or reject it to roll back."
+            } >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "### $ENVIRONMENT: $VERSION ended without a pause: $result" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          exit "$rc"
 
   first-shift:
     name: Approve the first traffic shift
@@ -110,9 +120,10 @@ jobs:
           HOOK: ${{ needs.start.outputs.hook }}
         run: |
           python3 scripts/ecs_gate.py release --deployment "$DEPLOYMENT" --hook "$HOOK" --action CONTINUE
-          result=$(python3 scripts/ecs_gate.py wait --deployment "$DEPLOYMENT" --released "$HOOK" --timeout 1800)
+          rc=0; result=$(python3 scripts/ecs_gate.py wait --deployment "$DEPLOYMENT" --released "$HOOK" --timeout 1800) || rc=$?
           echo "$result"
           echo "hook=$(echo "$result" | jq -r 'select(.state=="paused") | .detail')" >> "$GITHUB_OUTPUT"
+          exit "$rc"
 
   full-rollout:
     name: Approve 100%
@@ -138,7 +149,10 @@ jobs:
   rollback-on-rejection:
     name: Roll back (an approval was rejected or a shift failed)
     needs: [start, first-shift, full-rollout]
-    if: always() && needs.start.outputs.deployment != '' && (needs.first-shift.result == 'failure' || needs.full-rollout.result == 'failure')
+    if: >-
+      always() && needs.start.outputs.deployment != '' &&
+      (contains(fromJSON('["failure","cancelled"]'), needs.first-shift.result) ||
+       contains(fromJSON('["failure","cancelled"]'), needs.full-rollout.result))
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -162,4 +176,9 @@ jobs:
           python3 scripts/ecs_gate.py release --deployment "$DEPLOYMENT" --hook "$hook" --action ROLLBACK
           final=$(python3 scripts/ecs_gate.py wait --deployment "$DEPLOYMENT" --released "$hook" --timeout 1800 || true)
           echo "$final"
-          echo "### Rolled back: $final" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$(echo "$final" | jq -r .detail)" = "ROLLBACK_SUCCESSFUL" ]; then
+            echo "### Rolled back: production is on the previous version" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "### Rollback requested, final state: $final" >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
