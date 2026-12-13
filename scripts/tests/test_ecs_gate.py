@@ -49,10 +49,16 @@ def test_successful_deployment_is_done():
     assert ecs_gate.evaluate(deployment(status="SUCCESSFUL")) == ("done", "SUCCESSFUL")
 
 
-def test_rollbacks_and_stops_are_failures():
-    for status in ["ROLLBACK_REQUESTED", "ROLLBACK_IN_PROGRESS", "ROLLBACK_SUCCESSFUL",
-                   "ROLLBACK_FAILED", "STOPPED", "STOP_REQUESTED"]:
+def test_finished_rollbacks_and_stops_are_failures():
+    for status in ["ROLLBACK_SUCCESSFUL", "ROLLBACK_FAILED", "STOPPED"]:
         assert ecs_gate.evaluate(deployment(status=status)) == ("failed", status), status
+
+
+def test_rollbacks_and_stops_in_progress_keep_waiting():
+    # Seen live: a ROLLBACK release goes through ROLLBACK_IN_PROGRESS first;
+    # the result that matters is ROLLBACK_SUCCESSFUL or ROLLBACK_FAILED.
+    for status in ["ROLLBACK_REQUESTED", "ROLLBACK_IN_PROGRESS", "STOP_REQUESTED"]:
+        assert ecs_gate.evaluate(deployment(status=status)) == ("running", None), status
 
 
 def test_pending_and_in_progress_keep_waiting():

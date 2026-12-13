@@ -25,14 +25,14 @@ import subprocess
 import sys
 import time
 
+# Only final states: ROLLBACK_REQUESTED, ROLLBACK_IN_PROGRESS and
+# STOP_REQUESTED keep waiting so the caller sees how the rollback ended.
 FAILED_STATUSES = {
-    "ROLLBACK_REQUESTED",
-    "ROLLBACK_IN_PROGRESS",
     "ROLLBACK_SUCCESSFUL",
     "ROLLBACK_FAILED",
     "STOPPED",
-    "STOP_REQUESTED",
 }
+TRANSITIONAL_STATUSES = {"ROLLBACK_REQUESTED", "ROLLBACK_IN_PROGRESS", "STOP_REQUESTED"}
 
 
 def newest_deployment_arn(list_response: dict, exclude: str | None = None) -> str | None:
@@ -58,6 +58,8 @@ def evaluate(deployment: dict, released: set[str] | None = None) -> tuple[str, s
         return ("done", status)
     if status in FAILED_STATUSES:
         return ("failed", status)
+    if status in TRANSITIONAL_STATUSES:
+        return ("running", None)
     for hook in deployment.get("lifecycleHookDetails", []):
         if (
             hook.get("targetType") == "PAUSE"
