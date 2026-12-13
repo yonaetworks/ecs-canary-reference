@@ -12,38 +12,37 @@ jobs:
   terraform:
     runs-on: ubuntu-latest
     strategy:
+      fail-fast: false
       matrix:
-        module: [canary-service, network, ecs-ec2-cluster, github-deployer]
+        dir:
+          - modules/canary-service
+          - modules/network
+          - modules/ecs-ec2-cluster
+          - modules/github-deployer
+          - envs/spike
+          - envs/lab
     steps:
       - uses: actions/checkout@v4
       - uses: hashicorp/setup-terraform@v3
       - run: terraform fmt -check -recursive
-      - working-directory: modules/${{ matrix.module }}
+      - working-directory: ${{ matrix.dir }}
         run: |
           terraform init -input=false -backend=false
           terraform validate
           terraform test
 
-  scripts:
+  python:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_wrapper: false
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install pytest && pytest -q scripts/tests
-
-  app:
-    runs-on: ubuntu-24.04-arm
-    steps:
-      - uses: actions/checkout@v4
-      - name: Build both variants and check their answers
-        run: |
-          docker build -t app:good --build-arg VERSION=ci app
-          docker build -t app:bad --build-arg VERSION=ci --build-arg BROKEN=true app
-          docker run -d --name good -p 18080:80 app:good
-          docker run -d --name bad -p 18081:80 app:bad
-          sleep 2
-          test "$(curl -s localhost:18080/)" = '{"version":"ci"}'
-          test "$(curl -s -o /dev/null -w '%{http_code}' localhost:18081/)" = 500
-          test "$(curl -s -o /dev/null -w '%{http_code}' localhost:18081/health)" = 200
+      - run: pip install pytest pyyaml
+      - run: |
+          terraform -chdir=envs/spike init -input=false -backend=false
+          terraform -chdir=envs/lab init -input=false -backend=false
+      - run: pytest -q scripts/tests tests

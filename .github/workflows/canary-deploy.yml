@@ -1,0 +1,165 @@
+name: canary-deploy
+
+# Reusable deployment with an approval before every production traffic shift.
+#
+#   canary:      0% (dark review) --approve--> canary % --approve--> 100%
+#   blue_green:  0% (dark review) --approve--> 100%
+#
+# The number of approvals follows the service's own deployment strategy
+# (set in Terraform): this workflow releases each ECS pause as it arrives.
+# A rejected approval rolls the deployment back at once.
+on:
+  workflow_call:
+    inputs:
+      environment:
+        description: Environment name; approval environments are <environment>-dark-review and <environment>-full-rollout
+        type: string
+        required: true
+      var_prefix:
+        description: Prefix of the repository variables for this environment (e.g. LAB_PROD)
+        type: string
+        required: true
+      version:
+        description: Version label (VERSION environment value of the new revision)
+        type: string
+        required: true
+      env:
+        description: Extra environment values for the new revision, one KEY=VALUE per line
+        type: string
+        default: ""
+      image:
+        description: New container image (empty keeps the current one)
+        type: string
+        default: ""
+
+permissions:
+  id-token: write
+  contents: read
+
+env:
+  AWS_REGION: ${{ vars.AWS_REGION }}
+  ECS_CLUSTER: ${{ vars[format('{0}_ECS_CLUSTER', inputs.var_prefix)] }}
+  ECS_SERVICE: ${{ vars[format('{0}_ECS_SERVICE', inputs.var_prefix)] }}
+  TASK_FAMILY: ${{ vars[format('{0}_TASK_FAMILY', inputs.var_prefix)] }}
+
+jobs:
+  start:
+    name: Deploy the new revision (0%, dark review)
+    runs-on: ubuntu-latest
+    outputs:
+      deployment: ${{ steps.deploy.outputs.deployment }}
+      hook: ${{ steps.wait.outputs.hook }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - name: Register the revision and update the service
+        id: deploy
+        env:
+          VERSION: ${{ inputs.version }}
+          EXTRA_ENV: ${{ inputs.env }}
+          IMAGE: ${{ inputs.image }}
+        run: |
+          prev=$(python3 scripts/ecs_gate.py latest --cluster "$ECS_CLUSTER" --service "$ECS_SERVICE" 2>/dev/null || true)
+          args=(--family "$TASK_FAMILY" --version "$VERSION")
+          while IFS= read -r kv; do [ -n "$kv" ] && args+=(--env "$kv"); done <<< "$EXTRA_ENV"
+          [ -n "$IMAGE" ] && args+=(--image "$IMAGE")
+          arn=$(python3 scripts/next_revision.py "${args[@]}")
+          echo "task definition: $arn"
+          aws ecs update-service --cluster "$ECS_CLUSTER" --service "$ECS_SERVICE" --task-definition "$arn" > /dev/null
+          after=()
+          [ -n "$prev" ] && after=(--after "$prev")
+          dep=$(python3 scripts/ecs_gate.py latest --cluster "$ECS_CLUSTER" --service "$ECS_SERVICE" "${after[@]}")
+          echo "deployment: $dep"
+          echo "deployment=$dep" >> "$GITHUB_OUTPUT"
+
+      - name: Wait for the dark review pause
+        id: wait
+        env:
+          DEPLOYMENT: ${{ steps.deploy.outputs.deployment }}
+        run: |
+          result=$(python3 scripts/ecs_gate.py wait --deployment "$DEPLOYMENT" --timeout 1800)
+          echo "$result"
+          echo "hook=$(echo "$result" | jq -r 'select(.state=="paused") | .detail')" >> "$GITHUB_OUTPUT"
+          {
+            echo "### ${{ inputs.environment }}: ${{ inputs.version }} is at 0% of production traffic"
+            echo "Review it on the dark route, then approve **${{ inputs.environment }}-dark-review** to shift traffic, or reject it to roll back."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  first-shift:
+    name: Approve the first traffic shift
+    needs: start
+    if: needs.start.outputs.hook != ''
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment }}-dark-review
+    outputs:
+      hook: ${{ steps.wait.outputs.hook }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+      - name: Release the pause and wait for the next one or the end
+        id: wait
+        env:
+          DEPLOYMENT: ${{ needs.start.outputs.deployment }}
+          HOOK: ${{ needs.start.outputs.hook }}
+        run: |
+          python3 scripts/ecs_gate.py release --deployment "$DEPLOYMENT" --hook "$HOOK" --action CONTINUE
+          result=$(python3 scripts/ecs_gate.py wait --deployment "$DEPLOYMENT" --released "$HOOK" --timeout 1800)
+          echo "$result"
+          echo "hook=$(echo "$result" | jq -r 'select(.state=="paused") | .detail')" >> "$GITHUB_OUTPUT"
+
+  full-rollout:
+    name: Approve 100%
+    needs: [start, first-shift]
+    if: needs.first-shift.outputs.hook != ''
+    runs-on: ubuntu-latest
+    environment: ${{ inputs.environment }}-full-rollout
+    steps:
+      - uses: actions/checkout@v4
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+      - name: Release the pause and wait for the end
+        env:
+          DEPLOYMENT: ${{ needs.start.outputs.deployment }}
+          HOOK1: ${{ needs.start.outputs.hook }}
+          HOOK2: ${{ needs.first-shift.outputs.hook }}
+        run: |
+          python3 scripts/ecs_gate.py release --deployment "$DEPLOYMENT" --hook "$HOOK2" --action CONTINUE
+          python3 scripts/ecs_gate.py wait --deployment "$DEPLOYMENT" --released "$HOOK1" "$HOOK2" --timeout 1800
+
+  rollback-on-rejection:
+    name: Roll back (an approval was rejected or a shift failed)
+    needs: [start, first-shift, full-rollout]
+    if: always() && needs.start.outputs.deployment != '' && (needs.first-shift.result == 'failure' || needs.full-rollout.result == 'failure')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+      - name: Roll back the waiting pause, if any
+        env:
+          DEPLOYMENT: ${{ needs.start.outputs.deployment }}
+        run: |
+          set +e
+          result=$(python3 scripts/ecs_gate.py wait --deployment "$DEPLOYMENT" --timeout 60 --interval 5)
+          echo "$result"
+          hook=$(echo "$result" | jq -r 'select(.state=="paused") | .detail')
+          if [ -z "$hook" ]; then
+            echo "No pause is waiting; ECS state: $result. Nothing to roll back here." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          set -e
+          python3 scripts/ecs_gate.py release --deployment "$DEPLOYMENT" --hook "$hook" --action ROLLBACK
+          final=$(python3 scripts/ecs_gate.py wait --deployment "$DEPLOYMENT" --released "$hook" --timeout 1800 || true)
+          echo "$final"
+          echo "### Rolled back: $final" >> "$GITHUB_STEP_SUMMARY"

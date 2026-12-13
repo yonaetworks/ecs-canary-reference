@@ -1,10 +1,13 @@
-name: rollback
+name: emergency rollback
 
-# Roll back the deployment that is waiting at a pause. Rejecting an approval
-# in GitHub does not tell ECS anything (the pause would roll back on its own
-# only when it times out), so this is the immediate way back.
+# Rolls back the deployment that is waiting at a pause, without an approval.
 on:
   workflow_dispatch:
+    inputs:
+      environment:
+        type: choice
+        options: [lab-nonprod, lab-prod]
+        required: true
 
 permissions:
   id-token: write
@@ -12,23 +15,23 @@ permissions:
 
 jobs:
   rollback:
-    runs-on: ubuntu-24.04-arm
-    environment: dark-review
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: aws-actions/configure-aws-credentials@v4
         with:
           role-to-assume: ${{ vars.AWS_ROLE_ARN }}
           aws-region: ${{ vars.AWS_REGION }}
-
       - name: Roll back the waiting deployment
         env:
-          ECS_CLUSTER: ${{ vars.ECS_CLUSTER }}
-          ECS_SERVICE: ${{ vars.ECS_SERVICE }}
+          ECS_CLUSTER: ${{ inputs.environment == 'lab-prod' && vars.LAB_PROD_ECS_CLUSTER || vars.LAB_NONPROD_ECS_CLUSTER }}
+          ECS_SERVICE: ${{ inputs.environment == 'lab-prod' && vars.LAB_PROD_ECS_SERVICE || vars.LAB_NONPROD_ECS_SERVICE }}
         run: |
           dep=$(python3 scripts/ecs_gate.py latest --cluster "$ECS_CLUSTER" --service "$ECS_SERVICE")
-          result=$(python3 scripts/ecs_gate.py wait --deployment "$dep" --timeout 60)
+          set +e
+          result=$(python3 scripts/ecs_gate.py wait --deployment "$dep" --timeout 60 --interval 5)
+          set -e
           hook=$(echo "$result" | jq -r 'select(.state=="paused") | .detail')
-          if [ -z "$hook" ]; then echo "no deployment is waiting at a pause: $result"; exit 1; fi
-          python3 scripts/ecs_gate.py release --hook "$hook" --action ROLLBACK
-          python3 scripts/ecs_gate.py wait --deployment "$dep" --released "$hook" || true
+          if [ -z "$hook" ]; then echo "No deployment is waiting at a pause: $result"; exit 1; fi
+          python3 scripts/ecs_gate.py release --deployment "$dep" --hook "$hook" --action ROLLBACK
+          python3 scripts/ecs_gate.py wait --deployment "$dep" --released "$hook" --timeout 1800 || true
