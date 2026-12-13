@@ -10,3 +10,4 @@ __pycache__/
 .env
 .superpowers/
 modules/**/.terraform.lock.hcl
+terraform.tfvars

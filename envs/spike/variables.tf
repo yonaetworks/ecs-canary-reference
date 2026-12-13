@@ -1,0 +1,26 @@
+variable "aws_region" {
+  description = "AWS region for the spike."
+  type        = string
+  default     = "us-east-1"
+}
+
+variable "alb_ingress_cidrs" {
+  description = "Addresses allowed to reach the load balancer. Single addresses only (/32), normally your own public IP."
+  type        = list(string)
+
+  validation {
+    condition     = length(var.alb_ingress_cidrs) > 0 && alltrue([for c in var.alb_ingress_cidrs : can(cidrhost(c, 0)) && endswith(c, "/32")])
+    error_message = "alb_ingress_cidrs must be single IPv4 addresses written as x.x.x.x/32."
+  }
+}
+
+variable "budget_email" {
+  description = "Email that receives the monthly budget alert."
+  type        = string
+}
+
+variable "approval_timeout_in_minutes" {
+  description = "Minutes a pause waits before rolling back by itself."
+  type        = number
+  default     = 120
+}
