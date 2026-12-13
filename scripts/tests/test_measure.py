@@ -31,3 +31,20 @@ def test_ip_allowed():
     assert measure.ip_allowed("203.0.113.10", ["203.0.113.10/32"])
     assert not measure.ip_allowed("203.0.113.11", ["203.0.113.10/32"])
     assert measure.ip_allowed("203.0.113.11", ["198.51.100.1/32", "203.0.113.11/32"])
+
+
+def test_absolute_targets_allow_no_deviation():
+    assert measure.tolerance_for(1.0) == 0
+    assert measure.tolerance_for(0.0) == 0
+    assert not measure.within(0.99, 1.0, measure.tolerance_for(1.0))
+    assert measure.within(1.0, 1.0, measure.tolerance_for(1.0))
+
+
+def test_split_targets_keep_fifteen_points():
+    assert measure.tolerance_for(0.5) == 0.15
+
+
+def test_failures_use_exact_tolerance_for_full_traffic():
+    shares = {"v2": 0.9, "error": 0.1}
+    assert measure.failures(shares, {"v2": 1.0}) == ["v2: expected 100%, got 90%"]
+    assert measure.failures({"v1": 0.4, "v2": 0.6}, {"v2": 0.5}) == []

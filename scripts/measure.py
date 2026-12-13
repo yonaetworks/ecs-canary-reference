@@ -11,7 +11,8 @@ when --dark is given), reads the version each answer reports and prints the
 share of each version. Failed or unreadable answers count as "error".
 
 Exit codes:
-  0  measured, and every --expect is within +/-15 points
+  0  measured, and every --expect holds: exactly for 0 and 1 (0% / 100%),
+     within +/-15 points for any share in between
   1  an --expect is outside the tolerance
   3  your current public IP is not in --allowed-cidrs, so the load balancer
      would refuse you: an IP change, not an ECS problem
@@ -50,6 +51,12 @@ def within(share: float, target: float, tolerance: float) -> bool:
     return abs(share - target) <= tolerance
 
 
+def tolerance_for(target: float) -> float:
+    """0% and 100% are exact claims (no request may go elsewhere); a split
+    step is a sample, so it gets +/-15 points."""
+    return 0 if target in (0.0, 1.0) else TOLERANCE
+
+
 def ip_allowed(ip: str, cidrs: list[str]) -> bool:
     address = ipaddress.ip_address(ip)
     return any(address in ipaddress.ip_network(c, strict=False) for c in cidrs)
@@ -62,6 +69,14 @@ def fetch(url: str, headers: dict[str, str] | None = None) -> str | None:
             return response.read().decode("utf-8")
     except Exception:  # any failure is one "error" sample
         return None
+
+
+def failures(shares: dict[str, float], expected: dict[str, float]) -> list[str]:
+    return [
+        f"{v}: expected {t:.0%}, got {shares.get(v, 0.0):.0%}"
+        for v, t in expected.items()
+        if not within(shares.get(v, 0.0), t, tolerance_for(t))
+    ]
 
 
 def parse_expect(items: list[str]) -> dict[str, float]:
@@ -92,11 +107,7 @@ def main(argv: list[str] | None = None) -> int:
     route = "dark" if a.dark else "production"
     print(json.dumps({"route": route, "requests": a.requests, "shares": shares}, sort_keys=True))
 
-    failed = [
-        f"{v}: expected {t:.0%}, got {shares.get(v, 0.0):.0%}"
-        for v, t in parse_expect(a.expect).items()
-        if not within(shares.get(v, 0.0), t, TOLERANCE)
-    ]
+    failed = failures(shares, parse_expect(a.expect))
     for line in failed:
         print(line, file=sys.stderr)
     return 1 if failed else 0
