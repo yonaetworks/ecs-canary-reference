@@ -58,3 +58,38 @@ def test_rollbacks_and_stops_are_failures():
 def test_pending_and_in_progress_keep_waiting():
     assert ecs_gate.evaluate(deployment(status="PENDING")) == ("running", None)
     assert ecs_gate.evaluate(deployment(status="IN_PROGRESS")) == ("running", None)
+
+
+def _aws_failure(*args, **kwargs):
+    import subprocess
+
+    raise subprocess.CalledProcessError(254, ["aws"], stderr="An error occurred (ExpiredTokenException): token expired")
+
+
+def test_aws_errors_are_shown_and_exit_4(monkeypatch, capsys):
+    monkeypatch.setattr(ecs_gate.subprocess, "run", _aws_failure)
+    code = ecs_gate.main(["latest", "--cluster", "c", "--service", "s"])
+    assert code == 4
+    assert "ExpiredTokenException" in capsys.readouterr().err
+
+
+def test_newest_deployment_skips_the_previous_one():
+    resp = {"serviceDeployments": [{"serviceDeploymentArn": "old", "createdAt": "2026-12-13T10:00:00Z"}]}
+    assert ecs_gate.newest_deployment_arn(resp, exclude="old") is None
+    resp["serviceDeployments"].append({"serviceDeploymentArn": "new", "createdAt": "2026-12-13T11:00:00Z"})
+    assert ecs_gate.newest_deployment_arn(resp, exclude="old") == "new"
+
+
+def test_latest_after_waits_for_a_new_deployment(monkeypatch, capsys):
+    calls = iter([
+        {"serviceDeployments": [{"serviceDeploymentArn": "old", "createdAt": "1"}]},
+        {"serviceDeployments": [
+            {"serviceDeploymentArn": "old", "createdAt": "1"},
+            {"serviceDeploymentArn": "new", "createdAt": "2"},
+        ]},
+    ])
+    monkeypatch.setattr(ecs_gate, "aws", lambda *a: next(calls))
+    monkeypatch.setattr(ecs_gate.time, "sleep", lambda s: None)
+    code = ecs_gate.main(["latest", "--cluster", "c", "--service", "s", "--after", "old"])
+    assert code == 0
+    assert capsys.readouterr().out.strip() == "new"

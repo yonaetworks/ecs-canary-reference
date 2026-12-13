@@ -2,14 +2,17 @@
 """Wait for and release ECS deployment pauses (PAUSE lifecycle hooks).
 
 Commands:
-  latest   --cluster C --service S
-      Print the ARN of the newest service deployment.
+  latest   --cluster C --service S [--after ARN] [--timeout SECONDS]
+      Print the ARN of the newest service deployment. With --after, wait
+      (up to --timeout, default 120) for a deployment newer than ARN.
   wait     --deployment ARN [--released ID ...] [--timeout SECONDS]
       Poll until the deployment pauses, succeeds or fails. Prints a JSON line
       {"state": "paused"|"done"|"failed", "detail": ...}. Exit code 0 for
       paused/done, 1 for failed, 2 for timeout.
   release  --hook ID --action CONTINUE|ROLLBACK
       Release a pause.
+
+Any failed AWS CLI call prints its error and exits 4.
 
 Only the AWS CLI is needed (no SDK); every call goes through subprocess
 without a shell.
@@ -32,8 +35,10 @@ FAILED_STATUSES = {
 }
 
 
-def newest_deployment_arn(list_response: dict) -> str | None:
-    deployments = list_response.get("serviceDeployments", [])
+def newest_deployment_arn(list_response: dict, exclude: str | None = None) -> str | None:
+    deployments = [
+        d for d in list_response.get("serviceDeployments", []) if d.get("serviceDeploymentArn") != exclude
+    ]
     if not deployments:
         return None
     newest = max(deployments, key=lambda d: d.get("createdAt", ""))
@@ -69,8 +74,15 @@ def aws(*args: str) -> dict:
 
 
 def cmd_latest(a: argparse.Namespace) -> int:
-    resp = aws("ecs", "list-service-deployments", "--cluster", a.cluster, "--service", a.service)
-    arn = newest_deployment_arn(resp)
+    # With --after, keep asking until a deployment other than that one shows
+    # up: right after update-service the new deployment may not be listed yet.
+    deadline = time.monotonic() + a.timeout
+    while True:
+        resp = aws("ecs", "list-service-deployments", "--cluster", a.cluster, "--service", a.service)
+        arn = newest_deployment_arn(resp, exclude=a.after)
+        if arn or not a.after or time.monotonic() >= deadline:
+            break
+        time.sleep(a.interval)
     if not arn:
         print("no deployment found", file=sys.stderr)
         return 1
@@ -114,6 +126,9 @@ def main(argv: list[str] | None = None) -> int:
     latest = sub.add_parser("latest")
     latest.add_argument("--cluster", required=True)
     latest.add_argument("--service", required=True)
+    latest.add_argument("--after", help="ARN of the previous deployment; wait for a newer one")
+    latest.add_argument("--timeout", type=int, default=120)
+    latest.add_argument("--interval", type=int, default=5)
     latest.set_defaults(func=cmd_latest)
 
     wait = sub.add_parser("wait")
@@ -129,7 +144,11 @@ def main(argv: list[str] | None = None) -> int:
     release.set_defaults(func=cmd_release)
 
     a = p.parse_args(argv)
-    return a.func(a)
+    try:
+        return a.func(a)
+    except subprocess.CalledProcessError as e:
+        print(f"aws call failed (exit {e.returncode}): {(e.stderr or '').strip()}", file=sys.stderr)
+        return 4
 
 
 if __name__ == "__main__":

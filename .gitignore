@@ -11,3 +11,4 @@ __pycache__/
 .superpowers/
 modules/**/.terraform.lock.hcl
 terraform.tfvars
+.DS_Store

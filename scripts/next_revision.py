@@ -62,9 +62,13 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--version", required=True)
     a = p.parse_args(argv)
 
-    current = aws("ecs", "describe-task-definition", "--task-definition", a.family)["taskDefinition"]
-    nxt = build_next(current, a.version)
-    registered = aws("ecs", "register-task-definition", "--cli-input-json", json.dumps(nxt))
+    try:
+        current = aws("ecs", "describe-task-definition", "--task-definition", a.family)["taskDefinition"]
+        nxt = build_next(current, a.version)
+        registered = aws("ecs", "register-task-definition", "--cli-input-json", json.dumps(nxt))
+    except subprocess.CalledProcessError as e:
+        print(f"aws call failed (exit {e.returncode}): {(e.stderr or '').strip()}", file=sys.stderr)
+        return 4
     print(registered["taskDefinition"]["taskDefinitionArn"])
     return 0
 

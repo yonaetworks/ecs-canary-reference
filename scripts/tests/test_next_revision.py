@@ -64,3 +64,16 @@ def test_unknown_container_name_raises():
     td["containerDefinitions"][0]["name"] = "web"
     with pytest.raises(ValueError):
         build_next(td, "v2")
+
+
+def test_aws_errors_are_shown_and_exit_4(monkeypatch, capsys):
+    import subprocess
+
+    import next_revision
+
+    def fail(*args, **kwargs):
+        raise subprocess.CalledProcessError(254, ["aws"], stderr="An error occurred (AccessDeniedException)")
+
+    monkeypatch.setattr(next_revision.subprocess, "run", fail)
+    assert next_revision.main(["--family", "f", "--version", "v2"]) == 4
+    assert "AccessDeniedException" in capsys.readouterr().err
