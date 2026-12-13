@@ -77,3 +77,43 @@ def test_aws_errors_are_shown_and_exit_4(monkeypatch, capsys):
     monkeypatch.setattr(next_revision.subprocess, "run", fail)
     assert next_revision.main(["--family", "f", "--version", "v2"]) == 4
     assert "AccessDeniedException" in capsys.readouterr().err
+
+
+def test_image_changes_only_when_given():
+    td = current([{"name": "VERSION", "value": "v1"}])
+    assert build_next(td, "v2")["containerDefinitions"][0]["image"] == "public.ecr.aws/nginx/nginx:stable-alpine"
+    assert build_next(td, "v2", image="example.com/app:v2")["containerDefinitions"][0]["image"] == "example.com/app:v2"
+
+
+def test_extra_environment_is_set_and_replaced():
+    td = current([{"name": "VERSION", "value": "v1"}, {"name": "BROKEN", "value": "false"}])
+    result = build_next(td, "v2", env={"BROKEN": "true"})
+    assert result["containerDefinitions"][0]["environment"] == [
+        {"name": "BROKEN", "value": "true"},
+        {"name": "VERSION", "value": "v2"},
+    ]
+
+
+def test_version_wins_over_extra_environment():
+    result = build_next(current(), "v2", env={"VERSION": "other"})
+    assert result["containerDefinitions"][0]["environment"] == [{"name": "VERSION", "value": "v2"}]
+
+
+def test_cli_passes_image_and_env(monkeypatch, capsys):
+    import next_revision
+
+    calls = []
+
+    def fake_aws(*args):
+        calls.append(args)
+        if args[1] == "describe-task-definition":
+            return {"taskDefinition": current([{"name": "VERSION", "value": "v1"}])}
+        return {"taskDefinition": {"taskDefinitionArn": "arn:new"}}
+
+    monkeypatch.setattr(next_revision, "aws", fake_aws)
+    code = next_revision.main(["--family", "f", "--version", "v2", "--image", "example.com/app:v2", "--env", "BROKEN=true"])
+    assert code == 0
+    registered = __import__("json").loads(calls[1][3])
+    app = registered["containerDefinitions"][0]
+    assert app["image"] == "example.com/app:v2"
+    assert {"name": "BROKEN", "value": "true"} in app["environment"]

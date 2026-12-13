@@ -2,7 +2,7 @@
 """Measure how traffic is split between versions.
 
 Usage:
-  measure.py --host ALB_DNS [--requests 200] [--dark]
+  measure.py --host ALB_DNS [--requests 200] [--dark | --dark-host HOST]
              [--allowed-cidrs 203.0.113.10/32 ...]
              [--expect v2=0.5 ...]
 
@@ -62,6 +62,13 @@ def ip_allowed(ip: str, cidrs: list[str]) -> bool:
     return any(address in ipaddress.ip_network(c, strict=False) for c in cidrs)
 
 
+def dark_headers(dark: bool, dark_host: str | None) -> dict[str, str]:
+    """Headers that select the dark route: by host name or by header."""
+    if dark_host:
+        return {"Host": dark_host}
+    return dict([DARK_HEADER]) if dark else {}
+
+
 def fetch(url: str, headers: dict[str, str] | None = None) -> str | None:
     request = urllib.request.Request(url, headers=headers or {})
     try:
@@ -91,7 +98,8 @@ def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("--host", required=True)
     p.add_argument("--requests", type=int, default=200)
-    p.add_argument("--dark", action="store_true")
+    p.add_argument("--dark", action="store_true", help="dark route by the Dark-Release header")
+    p.add_argument("--dark-host", help="dark route by host name (sends this Host header)")
     p.add_argument("--allowed-cidrs", nargs="*", default=[])
     p.add_argument("--expect", nargs="*", default=[])
     a = p.parse_args(argv)
@@ -102,9 +110,9 @@ def main(argv: list[str] | None = None) -> int:
             print(f"your public IP ({ip or 'unknown'}) is not in {a.allowed_cidrs}; update alb_ingress_cidrs", file=sys.stderr)
             return 3
 
-    headers = dict([DARK_HEADER]) if a.dark else {}
+    headers = dark_headers(a.dark, a.dark_host)
     shares = split([fetch(f"http://{a.host}/", headers) for _ in range(a.requests)])
-    route = "dark" if a.dark else "production"
+    route = "dark" if (a.dark or a.dark_host) else "production"
     print(json.dumps({"route": route, "requests": a.requests, "shares": shares}, sort_keys=True))
 
     failed = failures(shares, parse_expect(a.expect))

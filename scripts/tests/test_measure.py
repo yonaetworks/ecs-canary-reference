@@ -48,3 +48,9 @@ def test_failures_use_exact_tolerance_for_full_traffic():
     shares = {"v2": 0.9, "error": 0.1}
     assert measure.failures(shares, {"v2": 1.0}) == ["v2: expected 100%, got 90%"]
     assert measure.failures({"v1": 0.4, "v2": 0.6}, {"v2": 0.5}) == []
+
+
+def test_dark_headers():
+    assert measure.dark_headers(False, None) == {}
+    assert measure.dark_headers(True, None) == {"Dark-Release": "true"}
+    assert measure.dark_headers(False, "dark.nonprod.lab.test") == {"Host": "dark.nonprod.lab.test"}
