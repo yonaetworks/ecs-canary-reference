@@ -1,0 +1,11 @@
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+.terraform.lock.hcl.bak
+crash.log
+__pycache__/
+.pytest_cache/
+*.auto.tfvars
+.env
+.superpowers/
