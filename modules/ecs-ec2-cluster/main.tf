@@ -180,8 +180,9 @@ output "cluster_name" {
 }
 
 output "capacity_provider_name" {
-  description = "Capacity provider name."
+  description = "Capacity provider name. Depends on the cluster association, so a service that uses it is created after the provider is attached (and destroyed before it is detached)."
   value       = aws_ecs_capacity_provider.this.name
+  depends_on  = [aws_ecs_cluster_capacity_providers.this]
 }
 
 output "instance_sg_id" {
