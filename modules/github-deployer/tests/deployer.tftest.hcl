@@ -52,10 +52,16 @@ run "permissions_are_limited_to_the_listed_services" {
     error_message = "UpdateService must be limited to the two listed services"
   }
   assert {
-    # Measured live: AWS authorizes ContinueServiceDeployment against the service ARN.
+    # Measured live: AWS authorizes ContinueServiceDeployment against BOTH the service
+    # ARN and the service-deployment ARN; denying either one fails the release.
     condition = toset(flatten([
       for s in data.aws_iam_policy_document.deploy.statement : s.resources if s.sid == "EcsReleasePause"
-    ])) == toset(local.service_arns)
+      ])) == toset([
+      "arn:aws:ecs:us-east-1:111122223333:service/demo/demo-nonprod",
+      "arn:aws:ecs:us-east-1:111122223333:service/demo/demo-prod",
+      "arn:aws:ecs:us-east-1:111122223333:service-deployment/demo/demo-nonprod/*",
+      "arn:aws:ecs:us-east-1:111122223333:service-deployment/demo/demo-prod/*",
+    ])
     error_message = "ContinueServiceDeployment must be allowed on exactly the listed service ARNs"
   }
   assert {

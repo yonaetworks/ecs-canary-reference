@@ -64,6 +64,10 @@ locals {
     [for e in var.approval_environments : "${local.subject_prefix}:environment:${e}"],
   )
   account_id = data.aws_caller_identity.current.account_id
+  service_deployment_arns = [
+    for name, svc in var.services :
+    "arn:aws:ecs:${split(":", svc.cluster_arn)[3]}:${local.account_id}:service-deployment/${element(split("/", svc.cluster_arn), 1)}/${name}/*"
+  ]
   service_arns = [
     for name, svc in var.services :
     "arn:aws:ecs:${split(":", svc.cluster_arn)[3]}:${local.account_id}:service/${element(split("/", svc.cluster_arn), 1)}/${name}"
@@ -135,7 +139,7 @@ data "aws_iam_policy_document" "deploy" {
   statement {
     sid       = "EcsReleasePause"
     actions   = ["ecs:ContinueServiceDeployment"]
-    resources = local.service_arns
+    resources = concat(local.service_arns, local.service_deployment_arns)
   }
 
   statement {
