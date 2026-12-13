@@ -1,24 +1,31 @@
-output "url" {
-  description = "Production URL."
-  value       = "http://${module.service.alb_dns_name}/"
+output "alb_dns_names" {
+  description = "Load balancer address of each environment (HTTP)."
+  value = {
+    lab-nonprod = module.nonprod.alb_dns_name
+    lab-prod    = module.prod.alb_dns_name
+  }
 }
 
-output "dark_release_hint" {
-  description = "How to reach the new revision during the dark review."
-  value = module.service.dark_release.type == "header" ? (
-    "curl -H '${module.service.dark_release.header_name}: ${module.service.dark_release.header_value}' http://${module.service.alb_dns_name}/"
-  ) : "curl -H 'Host: ${module.service.dark_release.host}' http://${module.service.alb_dns_name}/"
+output "dark_routes" {
+  description = "How to reach the new revision before it gets production traffic."
+  value = {
+    lab-nonprod = "curl -H 'Host: dark.nonprod.lab.test' http://${module.nonprod.alb_dns_name}/"
+    lab-prod    = "curl -H 'Dark-Release: true' http://${module.prod.alb_dns_name}/"
+  }
 }
 
 output "github_variables" {
-  description = "Repository variables the deploy workflow needs."
+  description = "Repository variables the deploy workflows read (gh variable set NAME --body VALUE)."
   value = {
-    AWS_REGION      = var.aws_region
-    AWS_ROLE_ARN    = module.deployer.role_arn
-    ECR_REPOSITORY  = module.deployer.ecr_repository_url
-    ECS_CLUSTER     = module.cluster.cluster_name
-    ECS_SERVICE     = module.service.service_name
-    TASK_FAMILY     = module.service.task_family
-    DEPLOYMENT_MODE = var.deployment_mode
+    AWS_REGION                  = var.aws_region
+    AWS_ROLE_ARN                = module.deployer.role_arn
+    LAB_NONPROD_ECS_CLUSTER     = module.cluster.cluster_name
+    LAB_NONPROD_ECS_SERVICE     = module.nonprod.service_name
+    LAB_NONPROD_TASK_FAMILY     = module.nonprod.task_family
+    LAB_NONPROD_DEPLOYMENT_MODE = "blue_green"
+    LAB_PROD_ECS_CLUSTER        = module.cluster.cluster_name
+    LAB_PROD_ECS_SERVICE        = module.prod.service_name
+    LAB_PROD_TASK_FAMILY        = module.prod.task_family
+    LAB_PROD_DEPLOYMENT_MODE    = "canary"
   }
 }

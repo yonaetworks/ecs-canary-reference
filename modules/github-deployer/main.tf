@@ -144,3 +144,13 @@ output "role_arn" {
   description = "Role the workflow assumes (repository variable AWS_ROLE_ARN)."
   value       = aws_iam_role.deploy.arn
 }
+
+output "approval_environments" {
+  description = "GitHub environments trusted by the deploy role."
+  value       = var.approval_environments
+}
+
+output "service_names" {
+  description = "Services the deploy role may deploy."
+  value       = keys(var.services)
+}

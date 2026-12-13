@@ -55,6 +55,12 @@ def test_service_waits_for_the_capacity_provider_association():
 
 
 @pytest.mark.skipif(shutil.which("terraform") is None, reason="terraform not installed")
+@pytest.mark.parametrize("service", ["module.nonprod.aws_ecs_service.this", "module.prod.aws_ecs_service.this"])
+def test_lab_services_wait_for_the_capacity_provider_association(service):
+    assert depends_on(graph("lab"), service, "module.cluster.aws_ecs_cluster_capacity_providers.this")
+
+
+@pytest.mark.skipif(shutil.which("terraform") is None, reason="terraform not installed")
 def test_graph_parser_sees_known_edges():
     # Positive control: an edge that exists today must be found, so an empty
     # parse cannot pass the test above by accident.

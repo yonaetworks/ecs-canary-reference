@@ -1,5 +1,5 @@
+# Copy to terraform.tfvars (git-ignored) and fill in.
+aws_region        = "us-east-1"
 github_repository = "your-user/ecs-canary-reference"
-alb_ingress_cidrs = ["203.0.113.10/32"] # your public IP
-initial_image     = "111122223333.dkr.ecr.us-east-1.amazonaws.com/canary-lab:v1"
-deployment_mode   = "canary"
-canary_percent    = 50
+alb_ingress_cidrs = ["203.0.113.10/32"] # your public IP, from https://checkip.amazonaws.com
+budget_email      = "you@example.com"

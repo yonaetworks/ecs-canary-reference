@@ -1,55 +1,37 @@
 variable "aws_region" {
-  description = "Region of the lab."
+  description = "AWS region for the lab."
   type        = string
   default     = "us-east-1"
 }
 
-variable "name" {
-  description = "Name prefix of every resource."
-  type        = string
-  default     = "canary-lab"
-}
-
 variable "github_repository" {
-  description = "owner/name of the repository whose workflows deploy."
+  description = "Repository whose workflows may deploy, as owner/name."
   type        = string
 }
 
 variable "create_oidc_provider" {
-  description = "Set to false if the account already has the GitHub OIDC provider."
+  description = "Create the GitHub OIDC provider (false if the account already has one)."
   type        = bool
   default     = true
 }
 
 variable "alb_ingress_cidrs" {
-  description = "Who can reach the load balancer. Use your own IP (x.x.x.x/32)."
+  description = "Addresses allowed to reach the load balancers. Single addresses only (/32), normally your own public IP."
   type        = list(string)
+
+  validation {
+    condition     = length(var.alb_ingress_cidrs) > 0 && alltrue([for c in var.alb_ingress_cidrs : can(cidrhost(c, 0)) && endswith(c, "/32")])
+    error_message = "alb_ingress_cidrs must be single IPv4 addresses written as x.x.x.x/32."
+  }
 }
 
-variable "initial_image" {
-  description = "Image of the first revision, pushed by scripts/push-initial-image.sh."
+variable "budget_email" {
+  description = "Email that receives the monthly budget alert."
   type        = string
 }
 
-variable "deployment_mode" {
-  description = "canary (0 -> 50 -> 100) or blue_green (0 -> 100)."
-  type        = string
-  default     = "canary"
-}
-
-variable "canary_percent" {
-  description = "Traffic share of the canary step."
+variable "approval_timeout_in_minutes" {
+  description = "Minutes a pause waits for a decision before rolling back by itself."
   type        = number
-  default     = 50
-}
-
-variable "dark_release" {
-  description = "Dark route: by header (default) or by host."
-  type = object({
-    type         = string
-    header_name  = optional(string, "Dark-Release")
-    header_value = optional(string, "true")
-    host         = optional(string)
-  })
-  default = { type = "header" }
+  default     = 60
 }
