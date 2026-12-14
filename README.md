@@ -17,6 +17,9 @@ environment picks its flow:
 - **canary**: 0% → 50% → 100%, two approvals (for production);
 - **blue_green**: 0% → 100%, one approval (for environments that do not want the 50% step).
 
+Every flow was run live, including rejections at 0% and 50%, a pause timeout, a cancelled
+run and the emergency rollback: [lab results](docs/lab-results.md).
+
 It targets the hard case on purpose: **EC2 `bridge` networking, dynamic host ports and
 `instance` target groups**. Phase 0 proved that ECS native canary works there:
 [spike results](docs/spike-results.md).
@@ -59,7 +62,7 @@ GitHub Actions (OIDC, no static keys)
 ## Run the lab
 
 Needs Terraform ≥ 1.9, AWS CLI v2 (recent enough to have `aws ecs continue-service-deployment`),
-Python 3 and `gh`.
+Python 3, `jq` and `gh`.
 
 1. **Credentials**: `aws login --profile canary-lab` (temporary credentials), then
    `export AWS_PROFILE=canary-lab`.
@@ -73,7 +76,7 @@ Python 3 and `gh`.
    traffic. Release it:
    ```bash
    for s in canary-lab-nonprod canary-lab-prod; do
-     d=$(python3 scripts/ecs_gate.py latest --cluster canary-lab --service $s)
+     until d=$(python3 scripts/ecs_gate.py latest --cluster canary-lab --service $s); do sleep 10; done
      h=$(python3 scripts/ecs_gate.py wait --deployment "$d" | jq -r .detail)
      python3 scripts/ecs_gate.py release --deployment "$d" --hook "$h" --action CONTINUE
    done
@@ -115,8 +118,8 @@ shared module, these are the settings to look for (or add) there:
 | `lifecycle { ignore_changes = [task_definition, load_balancer] }` | let the pipeline own the task definition |
 | listener rules with `ignore_changes = [action]` | let ECS own the rule weights |
 
-The reusable workflow only needs the cluster, service and task family as repository
-variables, and accepts an optional `image` input for services that build images.
+The reusable workflow only needs `AWS_REGION`, `AWS_ROLE_ARN` and the cluster, service and
+task family as repository variables, and accepts an optional `image` input for services that build images.
 
 ## Tests
 

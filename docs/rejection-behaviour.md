@@ -16,7 +16,7 @@ before every production traffic shift. A rejected approval rolls back at once (t
 
 | | Before the rejection | After the rejection |
 |---|---|---|
-| Customers | 50% old, 50% new | 100% old within seconds (ECS resets the load balancer weights) |
+| Customers | 50% old, 50% new | 100% old (measured: the whole rollback finished 78 s after the rejection) |
 | Dark route | New version | Old version |
 | New version tasks | Running | Stopped |
 
@@ -32,8 +32,9 @@ that step until the pause times out (60 minutes in the lab) and ECS rolls back b
 
 ## After approving 100%
 
-Both versions keep running for the final bake window (5 minutes), during which a rollback is
-still immediate. After that the old version is stopped; going back means deploying the
-previous version again as a normal deployment.
+No approval is left after 100%: ECS finishes the deployment after the final bake window
+(5 minutes) and stops the old version. Going back then means deploying the previous version
+again as a normal deployment.
 
-Phase 0 measured the rollback at 0% on EC2 bridge networking: see `docs/spike-results.md`.
+Measured live: rejection at 0% and at 50%, a pause timeout and a cancelled run all ended in
+`ROLLBACK_SUCCESSFUL` with production on the previous version (`docs/lab-results.md`).
