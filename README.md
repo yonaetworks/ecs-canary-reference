@@ -102,7 +102,43 @@ About 1.5–2.5 USD a day while running (two load balancers and one or two t4g.s
 A 10 USD monthly budget alert is created. Tear everything down with
 `terraform -chdir=envs/lab destroy`.
 
-## Applying it to a real service
+## Application teams: deploy from your own repository
+
+The deployment logic lives here, once. An application repository builds its image and calls the
+shared workflow; it inherits the pauses, approvals and rollback, and any fix here reaches every
+team. A working example is [canary-demo-app](https://github.com/yonaetworks/canary-demo-app): its
+version is the first line of `CHANGEME.md`, a merge to `main` deploys to `lab-nonprod`, and prod is
+run by hand.
+
+```yaml
+jobs:
+  build:
+    uses: ./.github/workflows/build.yml          # your build: tests, image push, outputs
+  deploy:
+    needs: build
+    uses: yonaetworks/ecs-canary-reference/.github/workflows/canary-deploy.yml@main
+    with:
+      environment: lab-nonprod
+      var_prefix: LAB_NONPROD
+      version: ${{ needs.build.outputs.version }}
+      image: ${{ needs.build.outputs.image }}
+      platform_repository: yonaetworks/ecs-canary-reference   # where the scripts live
+```
+
+To connect a repository:
+
+1. Add its OIDC subject prefix to `application_subject_prefixes` in `envs/lab` and apply. The
+   deploy role then trusts that repository on `main` and on the approval environments, and may push
+   to the `canary-demo-app` ECR repository.
+2. In that repository, create the three approval environments (reviewers, `main` only) and set the
+   repository variables from `terraform output github_variables`.
+3. Its first deployment replaces the lab's nginx image; a different image drops the nginx command
+   override, so the application image starts with its own entrypoint.
+
+Concurrency groups are per repository: do not deploy the same service from two repositories at
+once.
+
+
 
 The lab uses plain AWS provider resources. If your organisation wraps `aws_ecs_service` in a
 shared module, these are the settings to look for (or add) there:
