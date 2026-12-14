@@ -21,8 +21,9 @@ variables {
   alb_ingress_cidrs = ["203.0.113.10/32"]
   budget_email      = "owner@example.com"
   # Keep tests independent of a local terraform.tfvars.
-  aws_region            = "us-east-1"
-  github_subject_prefix = null
+  aws_region                   = "us-east-1"
+  github_subject_prefix        = null
+  application_subject_prefixes = []
 }
 
 run "prod_is_a_fifty_percent_canary_with_a_header_dark_route" {
@@ -118,5 +119,25 @@ run "immutable_subject_prefix_reaches_the_deploy_role" {
   assert {
     condition     = contains(module.deployer.allowed_subjects, "repo:octo-user@1001/ecs-canary-reference@2002:ref:refs/heads/main")
     error_message = "the lab passes the subject prefix to the deploy role"
+  }
+}
+
+run "application_registry_and_trust" {
+  command = plan
+  variables {
+    application_subject_prefixes = ["repo:octo-user@1001/canary-demo-app@3003"]
+  }
+
+  assert {
+    condition     = aws_ecr_repository.app.name == "canary-demo-app" && aws_ecr_repository.app.image_tag_mutability == "IMMUTABLE"
+    error_message = "the application images live in an immutable-tag ECR repository named canary-demo-app"
+  }
+  assert {
+    condition     = contains(module.deployer.allowed_subjects, "repo:octo-user@1001/canary-demo-app@3003:environment:lab-prod-full-rollout")
+    error_message = "the application repository is trusted on the approval environments"
+  }
+  assert {
+    condition     = contains(keys(output.github_variables), "ECR_REPOSITORY_URL")
+    error_message = "the registry address is a repository variable"
   }
 }

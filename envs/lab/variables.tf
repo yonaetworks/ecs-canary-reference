@@ -15,6 +15,12 @@ variable "github_subject_prefix" {
   default     = null
 }
 
+variable "application_subject_prefixes" {
+  description = "OIDC subject prefixes of application repositories that deploy to the lab through the shared workflow."
+  type        = list(string)
+  default     = []
+}
+
 variable "create_oidc_provider" {
   description = "Create the GitHub OIDC provider (false if the account already has one)."
   type        = bool

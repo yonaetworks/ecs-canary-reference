@@ -91,3 +91,19 @@ def test_inputs_never_reach_a_shell_directly():
         for job in wf["jobs"].values():
             for step in job.get("steps", []):
                 assert "${{ inputs." not in step.get("run", ""), f"{name}: inputs used inside run"
+
+
+def test_reusable_workflow_runs_the_platform_scripts_even_when_called_from_another_repo():
+    wf = load("canary-deploy.yml")
+    inputs = wf["on"]["workflow_call"]["inputs"]
+    assert inputs["platform_repository"]["default"] == ""
+    assert inputs["platform_ref"]["default"] == "main"
+    for name, job in wf["jobs"].items():
+        checkouts = [s for s in job["steps"] if str(s.get("uses", "")).startswith("actions/checkout")]
+        assert len(checkouts) == 1, name
+        w = checkouts[0]["with"]
+        assert w["repository"] == "${{ inputs.platform_repository || github.repository }}", name
+        assert w["path"] == "platform", name
+        for step in job["steps"]:
+            run = step.get("run", "")
+            assert "python3 scripts/" not in run, f"{name}: scripts must be read from platform/"

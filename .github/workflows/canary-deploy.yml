@@ -31,6 +31,14 @@ on:
         description: New container image (empty keeps the current one)
         type: string
         default: ""
+      platform_repository:
+        description: Repository holding this workflow's scripts, as owner/name. Set it when calling from another repository; empty = the calling repository
+        type: string
+        default: ""
+      platform_ref:
+        description: Ref of platform_repository to take the scripts from (used only with platform_repository)
+        type: string
+        default: main
 
 permissions:
   id-token: write
@@ -51,6 +59,10 @@ jobs:
       hook: ${{ steps.wait.outputs.hook }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          repository: ${{ inputs.platform_repository || github.repository }}
+          ref: ${{ inputs.platform_repository != '' && inputs.platform_ref || '' }}
+          path: platform
       - uses: aws-actions/configure-aws-credentials@v4
         with:
           role-to-assume: ${{ vars.AWS_ROLE_ARN }}
@@ -64,17 +76,17 @@ jobs:
           IMAGE: ${{ inputs.image }}
         run: |
           # Exit 1 = the service has no deployment yet; anything else is an error.
-          rc=0; prev=$(python3 scripts/ecs_gate.py latest --cluster "$ECS_CLUSTER" --service "$ECS_SERVICE") || rc=$?
+          rc=0; prev=$(python3 platform/scripts/ecs_gate.py latest --cluster "$ECS_CLUSTER" --service "$ECS_SERVICE") || rc=$?
           if [ "$rc" -ne 0 ] && [ "$rc" -ne 1 ]; then exit "$rc"; fi
           args=(--family "$TASK_FAMILY" --version "$VERSION")
           while IFS= read -r kv; do [ -n "$kv" ] && args+=(--env "$kv"); done <<< "$EXTRA_ENV"
           [ -n "$IMAGE" ] && args+=(--image "$IMAGE")
-          arn=$(python3 scripts/next_revision.py "${args[@]}")
+          arn=$(python3 platform/scripts/next_revision.py "${args[@]}")
           echo "task definition: $arn"
           aws ecs update-service --cluster "$ECS_CLUSTER" --service "$ECS_SERVICE" --task-definition "$arn" > /dev/null
           after=()
           [ -n "$prev" ] && after=(--after "$prev")
-          dep=$(python3 scripts/ecs_gate.py latest --cluster "$ECS_CLUSTER" --service "$ECS_SERVICE" "${after[@]}")
+          dep=$(python3 platform/scripts/ecs_gate.py latest --cluster "$ECS_CLUSTER" --service "$ECS_SERVICE" "${after[@]}")
           echo "deployment: $dep"
           echo "deployment=$dep" >> "$GITHUB_OUTPUT"
 
@@ -85,7 +97,7 @@ jobs:
           ENVIRONMENT: ${{ inputs.environment }}
           VERSION: ${{ inputs.version }}
         run: |
-          rc=0; result=$(python3 scripts/ecs_gate.py wait --deployment "$DEPLOYMENT" --timeout 1800) || rc=$?
+          rc=0; result=$(python3 platform/scripts/ecs_gate.py wait --deployment "$DEPLOYMENT" --timeout 1800) || rc=$?
           echo "$result"
           hook=$(echo "$result" | jq -r 'select(.state=="paused") | .detail')
           echo "hook=$hook" >> "$GITHUB_OUTPUT"
@@ -109,6 +121,10 @@ jobs:
       hook: ${{ steps.wait.outputs.hook }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          repository: ${{ inputs.platform_repository || github.repository }}
+          ref: ${{ inputs.platform_repository != '' && inputs.platform_ref || '' }}
+          path: platform
       - uses: aws-actions/configure-aws-credentials@v4
         with:
           role-to-assume: ${{ vars.AWS_ROLE_ARN }}
@@ -119,8 +135,8 @@ jobs:
           DEPLOYMENT: ${{ needs.start.outputs.deployment }}
           HOOK: ${{ needs.start.outputs.hook }}
         run: |
-          python3 scripts/ecs_gate.py release --deployment "$DEPLOYMENT" --hook "$HOOK" --action CONTINUE
-          rc=0; result=$(python3 scripts/ecs_gate.py wait --deployment "$DEPLOYMENT" --released "$HOOK" --timeout 1800) || rc=$?
+          python3 platform/scripts/ecs_gate.py release --deployment "$DEPLOYMENT" --hook "$HOOK" --action CONTINUE
+          rc=0; result=$(python3 platform/scripts/ecs_gate.py wait --deployment "$DEPLOYMENT" --released "$HOOK" --timeout 1800) || rc=$?
           echo "$result"
           echo "hook=$(echo "$result" | jq -r 'select(.state=="paused") | .detail')" >> "$GITHUB_OUTPUT"
           exit "$rc"
@@ -133,6 +149,10 @@ jobs:
     environment: ${{ inputs.environment }}-full-rollout
     steps:
       - uses: actions/checkout@v4
+        with:
+          repository: ${{ inputs.platform_repository || github.repository }}
+          ref: ${{ inputs.platform_repository != '' && inputs.platform_ref || '' }}
+          path: platform
       - uses: aws-actions/configure-aws-credentials@v4
         with:
           role-to-assume: ${{ vars.AWS_ROLE_ARN }}
@@ -143,8 +163,8 @@ jobs:
           HOOK1: ${{ needs.start.outputs.hook }}
           HOOK2: ${{ needs.first-shift.outputs.hook }}
         run: |
-          python3 scripts/ecs_gate.py release --deployment "$DEPLOYMENT" --hook "$HOOK2" --action CONTINUE
-          python3 scripts/ecs_gate.py wait --deployment "$DEPLOYMENT" --released "$HOOK1" "$HOOK2" --timeout 1800
+          python3 platform/scripts/ecs_gate.py release --deployment "$DEPLOYMENT" --hook "$HOOK2" --action CONTINUE
+          python3 platform/scripts/ecs_gate.py wait --deployment "$DEPLOYMENT" --released "$HOOK1" "$HOOK2" --timeout 1800
 
   rollback-on-rejection:
     name: Roll back (an approval was rejected or a shift failed)
@@ -156,6 +176,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          repository: ${{ inputs.platform_repository || github.repository }}
+          ref: ${{ inputs.platform_repository != '' && inputs.platform_ref || '' }}
+          path: platform
       - uses: aws-actions/configure-aws-credentials@v4
         with:
           role-to-assume: ${{ vars.AWS_ROLE_ARN }}
@@ -165,7 +189,7 @@ jobs:
           DEPLOYMENT: ${{ needs.start.outputs.deployment }}
         run: |
           set +e
-          result=$(python3 scripts/ecs_gate.py wait --deployment "$DEPLOYMENT" --timeout 60 --interval 5)
+          result=$(python3 platform/scripts/ecs_gate.py wait --deployment "$DEPLOYMENT" --timeout 60 --interval 5)
           echo "$result"
           hook=$(echo "$result" | jq -r 'select(.state=="paused") | .detail')
           if [ -z "$hook" ]; then
@@ -173,8 +197,8 @@ jobs:
             exit 0
           fi
           set -e
-          python3 scripts/ecs_gate.py release --deployment "$DEPLOYMENT" --hook "$hook" --action ROLLBACK
-          final=$(python3 scripts/ecs_gate.py wait --deployment "$DEPLOYMENT" --released "$hook" --timeout 1800 || true)
+          python3 platform/scripts/ecs_gate.py release --deployment "$DEPLOYMENT" --hook "$hook" --action ROLLBACK
+          final=$(python3 platform/scripts/ecs_gate.py wait --deployment "$DEPLOYMENT" --released "$hook" --timeout 1800 || true)
           echo "$final"
           if [ "$(echo "$final" | jq -r .detail)" = "ROLLBACK_SUCCESSFUL" ]; then
             echo "### Rolled back: production is on the previous version" >> "$GITHUB_STEP_SUMMARY"

@@ -32,6 +32,27 @@ variable "github_subject_prefix" {
   }
 }
 
+variable "application_subject_prefixes" {
+  description = <<-EOT
+    OIDC subject prefixes of application repositories that deploy through the shared
+    workflow (repo:OWNER/NAME, or repo:OWNER@id/NAME@id with immutable subjects). Each is
+    trusted on its main branch and on the same approval environments.
+  EOT
+  type        = list(string)
+  default     = []
+
+  validation {
+    condition     = alltrue([for p in var.application_subject_prefixes : can(regex("^repo:[A-Za-z0-9_.-]+(@[0-9]+)?/[A-Za-z0-9_.-]+(@[0-9]+)?$", p))])
+    error_message = "Each application subject prefix must name one repository: repo:OWNER[@id]/NAME[@id]."
+  }
+}
+
+variable "ecr_repository_arns" {
+  description = "ECR repositories the deploy role may push images to (empty = no image push)."
+  type        = list(string)
+  default     = []
+}
+
 variable "approval_environments" {
   description = "GitHub environments whose jobs release the deployment pauses."
   type        = list(string)
@@ -58,11 +79,14 @@ variable "tags" {
 }
 
 locals {
-  subject_prefix = coalesce(var.github_subject_prefix, "repo:${var.github_repository}")
-  allowed_subjects = concat(
-    ["${local.subject_prefix}:ref:refs/heads/main"],
-    [for e in var.approval_environments : "${local.subject_prefix}:environment:${e}"],
-  )
+  subject_prefix   = coalesce(var.github_subject_prefix, "repo:${var.github_repository}")
+  trusted_prefixes = concat([local.subject_prefix], var.application_subject_prefixes)
+  allowed_subjects = flatten([
+    for p in local.trusted_prefixes : concat(
+      ["${p}:ref:refs/heads/main"],
+      [for e in var.approval_environments : "${p}:environment:${e}"],
+    )
+  ])
   account_id = data.aws_caller_identity.current.account_id
   service_deployment_arns = [
     for name, svc in var.services :
@@ -140,6 +164,33 @@ data "aws_iam_policy_document" "deploy" {
     sid       = "EcsReleasePause"
     actions   = ["ecs:ContinueServiceDeployment"]
     resources = concat(local.service_arns, local.service_deployment_arns)
+  }
+
+  dynamic "statement" {
+    for_each = length(var.ecr_repository_arns) > 0 ? [1] : []
+    content {
+      sid       = "EcrAuth"
+      actions   = ["ecr:GetAuthorizationToken"]
+      resources = ["*"]
+    }
+  }
+
+  dynamic "statement" {
+    for_each = length(var.ecr_repository_arns) > 0 ? [1] : []
+    content {
+      sid = "EcrPush"
+      actions = [
+        "ecr:BatchCheckLayerAvailability",
+        "ecr:BatchGetImage",
+        "ecr:CompleteLayerUpload",
+        "ecr:DescribeImages",
+        "ecr:GetDownloadUrlForLayer",
+        "ecr:InitiateLayerUpload",
+        "ecr:PutImage",
+        "ecr:UploadLayerPart",
+      ]
+      resources = var.ecr_repository_arns
+    }
   }
 
   statement {

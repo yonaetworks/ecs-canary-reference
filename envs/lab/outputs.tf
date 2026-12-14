@@ -19,6 +19,7 @@ output "github_variables" {
   value = {
     AWS_REGION                  = var.aws_region
     AWS_ROLE_ARN                = module.deployer.role_arn
+    ECR_REPOSITORY_URL          = aws_ecr_repository.app.repository_url
     LAB_NONPROD_ECS_CLUSTER     = module.cluster.cluster_name
     LAB_NONPROD_ECS_SERVICE     = module.nonprod.service_name
     LAB_NONPROD_TASK_FAMILY     = module.nonprod.task_family

@@ -120,3 +120,52 @@ run "subject_prefix_must_name_this_repository" {
   }
   expect_failures = [var.github_subject_prefix]
 }
+
+run "application_repositories_are_trusted_on_main_and_their_environments" {
+  command = plan
+  variables {
+    application_subject_prefixes = ["repo:octo-user@1001/demo-app@3003"]
+  }
+
+  assert {
+    condition = toset(local.allowed_subjects) == toset([
+      "repo:octo-user/ecs-canary-reference:ref:refs/heads/main",
+      "repo:octo-user/ecs-canary-reference:environment:lab-nonprod-dark-review",
+      "repo:octo-user/ecs-canary-reference:environment:lab-prod-dark-review",
+      "repo:octo-user/ecs-canary-reference:environment:lab-prod-full-rollout",
+      "repo:octo-user@1001/demo-app@3003:ref:refs/heads/main",
+      "repo:octo-user@1001/demo-app@3003:environment:lab-nonprod-dark-review",
+      "repo:octo-user@1001/demo-app@3003:environment:lab-prod-dark-review",
+      "repo:octo-user@1001/demo-app@3003:environment:lab-prod-full-rollout",
+    ])
+    error_message = "an application repository gets main and the approval environments, nothing else"
+  }
+}
+
+run "application_prefix_must_be_a_single_repository" {
+  command = plan
+  variables {
+    application_subject_prefixes = ["repo:octo-user/*"]
+  }
+  expect_failures = [var.application_subject_prefixes]
+}
+
+run "image_push_is_limited_to_the_listed_registries" {
+  command = plan
+  variables {
+    ecr_repository_arns = ["arn:aws:ecr:us-east-1:111122223333:repository/demo-app"]
+  }
+
+  assert {
+    condition = toset(flatten([
+      for s in data.aws_iam_policy_document.deploy.statement : s.resources if s.sid == "EcrPush"
+    ])) == toset(["arn:aws:ecr:us-east-1:111122223333:repository/demo-app"])
+    error_message = "image push must be limited to the listed repositories"
+  }
+  assert {
+    condition = toset(flatten([
+      for s in data.aws_iam_policy_document.deploy.statement : s.actions if s.sid == "EcrAuth"
+    ])) == toset(["ecr:GetAuthorizationToken"])
+    error_message = "only the registry login is allowed on *"
+  }
+}

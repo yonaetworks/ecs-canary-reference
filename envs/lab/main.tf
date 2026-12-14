@@ -85,11 +85,13 @@ module "prod" {
 }
 
 module "deployer" {
-  source                = "../../modules/github-deployer"
-  name                  = local.name
-  github_repository     = var.github_repository
-  github_subject_prefix = var.github_subject_prefix
-  create_oidc_provider  = var.create_oidc_provider
+  source                       = "../../modules/github-deployer"
+  name                         = local.name
+  github_repository            = var.github_repository
+  github_subject_prefix        = var.github_subject_prefix
+  application_subject_prefixes = var.application_subject_prefixes
+  ecr_repository_arns          = [aws_ecr_repository.app.arn]
+  create_oidc_provider         = var.create_oidc_provider
   approval_environments = [
     "lab-nonprod-dark-review",
     "lab-prod-dark-review",
@@ -99,6 +101,29 @@ module "deployer" {
     (module.nonprod.service_name) = { cluster_arn = module.cluster.cluster_arn, execution_role_arn = module.nonprod.execution_role_arn }
     (module.prod.service_name)    = { cluster_arn = module.cluster.cluster_arn, execution_role_arn = module.prod.execution_role_arn }
   }
+}
+
+# Images of the application repository (built and pushed by its pipeline).
+resource "aws_ecr_repository" "app" {
+  name                 = "canary-demo-app"
+  image_tag_mutability = "IMMUTABLE"
+  force_delete         = true
+
+  image_scanning_configuration {
+    scan_on_push = true
+  }
+}
+
+resource "aws_ecr_lifecycle_policy" "app" {
+  repository = aws_ecr_repository.app.name
+  policy = jsonencode({
+    rules = [{
+      rulePriority = 1
+      description  = "Keep the last 20 images"
+      selection    = { tagStatus = "any", countType = "imageCountMoreThan", countNumber = 20 }
+      action       = { type = "expire" }
+    }]
+  })
 }
 
 resource "aws_budgets_budget" "monthly" {

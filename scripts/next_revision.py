@@ -38,7 +38,8 @@ def build_next(
     """Return a register-task-definition input for the next revision.
 
     VERSION is always set to `version`; `env` adds or replaces other values;
-    `image` replaces the image only when given.
+    `image` replaces the image only when given; a different image also drops
+    the command override, since the new image brings its own entrypoint.
     """
     nxt = copy.deepcopy(current)
     for key in READ_ONLY:
@@ -47,7 +48,9 @@ def build_next(
     if not apps:
         raise ValueError(f'no container named "{CONTAINER}" in the task definition')
     app = apps[0]
-    if image:
+    if image and image != app.get("image"):
+        # A different image brings its own entrypoint: drop any command override.
+        app.pop("command", None)
         app["image"] = image
     values = {e["name"]: e["value"] for e in app.get("environment", [])}
     values.update(env or {})

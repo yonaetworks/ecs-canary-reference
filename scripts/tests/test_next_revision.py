@@ -117,3 +117,19 @@ def test_cli_passes_image_and_env(monkeypatch, capsys):
     app = registered["containerDefinitions"][0]
     assert app["image"] == "example.com/app:v2"
     assert {"name": "BROKEN", "value": "true"} in app["environment"]
+
+
+def test_new_image_drops_the_old_command():
+    # The lab's first image (nginx) is started by a command override; an
+    # application image brings its own entrypoint, so the override must go.
+    cur = current()
+    cur["containerDefinitions"][0]["command"] = ["sh", "-c", "exec nginx"]
+    nxt = build_next(cur, "v2", image="example/app:abc")
+    assert "command" not in nxt["containerDefinitions"][0]
+
+
+def test_same_image_keeps_the_command():
+    cur = current()
+    cur["containerDefinitions"][0]["command"] = ["sh", "-c", "exec nginx"]
+    nxt = build_next(cur, "v2")
+    assert nxt["containerDefinitions"][0]["command"] == ["sh", "-c", "exec nginx"]
